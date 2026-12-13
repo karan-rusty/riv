@@ -2,8 +2,9 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
 struct App {
@@ -23,6 +24,14 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed {
+                    match event.logical_key.as_ref() {
+                        Key::Named(NamedKey::Escape) | Key::Character("q") => event_loop.exit(),
+                        _ => {}
+                    }
+                }
+            }
             WindowEvent::RedrawRequested => {
                 let size = self.window.as_ref().unwrap().inner_size();
                 let surface = self.surface.as_mut().unwrap();
