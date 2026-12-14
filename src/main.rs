@@ -1,4 +1,4 @@
-// going past the last image
+// cache the shrunk image
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
@@ -46,6 +46,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                let t = std::time::Instant::now();
                 let size = self.window.as_ref().unwrap().inner_size();
                 let surface = self.surface.as_mut().unwrap();
                 let w = NonZeroU32::new(size.width).unwrap();
@@ -60,21 +61,46 @@ impl ApplicationHandler for App {
                 let dw = (iw as f32 * scale) as u32;
                 let dh = (ih as f32 * scale) as u32;
                 let (ox, oy) = ((size.width - dw) / 2, (size.height - dh) / 2);
+                let small;
+                let (src, scale) = if scale < 1.0 {
+                    small = downscale(&self.img, dw, dh);
+                    (&small, 1.0)
+                } else {
+                    (&self.img, scale)
+                };
+                let (iw, ih) = (src.width(), src.height());
+                let xs: Vec<usize> = (0..dw)
+                    .map(|x| ((x as f32 / scale) as u32).min(iw - 1) as usize)
+                    .collect();
+                let raw = src.as_raw();
                 for y in 0..dh {
-                    for x in 0..dw {
-                        let sx = ((x as f32 / scale) as u32).min(iw - 1);
-                        let sy = ((y as f32 / scale) as u32).min(ih - 1);
-                        let px = self.img.get_pixel(sx, sy);
-                        let bg = if (x / 8 + y) % 2 == 0 { 0x99 } else { 0x66 };
+                    let sy = ((y as f32 / scale) as u32).min(ih - 1) as usize;
+                    let row = &raw[sy * iw as usize * 4..];
+                    let out = ((oy + y) * size.width + ox) as usize;
+                    for x in 0..dw as usize {
+                        let px = &row[xs[x] * 4..xs[x] * 4 + 4];
+                        let (mut r, mut g, mut b) = (px[0] as u32, px[1] as u32, px[2] as u32);
                         let a = px[3] as u32;
-                        let r = (px[0] as u32 * a + bg * (255 - a)) / 255;
-                        let g = (px[1] as u32 * a + bg * (255 - a)) / 255;
-                        let b = (px[2] as u32 * a + bg * (255 - a)) / 255;
-                        buffer[((oy + y) * size.width + ox + x) as usize] =
-                            (r << 16) | (g << 8) | b;
+                        if a != 255 {
+                            let bg = if (x / 8 + y as usize / 8) % 2 == 0 {
+                                0x99
+                            } else {
+                                0x66
+                            };
+                            r = (r * a + bg * (255 - a)) / 255;
+                            g = (g * a + bg * (255 - a)) / 255;
+                            b = (b * a + bg * (255 - a)) / 255;
+                        }
+                        buffer[out + x] = (r << 16) | (g << 8) | b;
                     }
                 }
                 buffer.present().unwrap();
+                eprintln!(
+                    "redraw {}x{} took {:?}",
+                    size.width,
+                    size.height,
+                    t.elapsed()
+                );
             }
             _ => {}
         }
@@ -183,6 +209,33 @@ fn load(path: &str) -> image::RgbaImage {
             image::RgbaImage::new(0, 0)
         }
     }
+}
+
+fn downscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
+    let (iw, ih) = (img.width() as usize, img.height() as usize);
+    let (dw, dh) = (dw as usize, dh as usize);
+    let mut out = image::RgbaImage::new(dw as u32, dh as u32);
+    for y in 0..dh {
+        let y0 = y * ih / dh;
+        let y1 = ((y + 1) * ih / dh).max(y0 + 1);
+        for x in 0..dw {
+            let x0 = x * iw / dw;
+            let x1 = ((x + 1) * iw / dw).max(x0 + 1);
+            let mut sum = [0u32; 4];
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let p = img.get_pixel(sx as u32, sy as u32);
+                    for c in 0..4 {
+                        sum[c] += p[c] as u32;
+                    }
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)) as u32;
+            let px = [sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n].map(|v| v as u8);
+            out.put_pixel(x as u32, y as u32, image::Rgba(px));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
