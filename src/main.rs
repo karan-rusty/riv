@@ -34,11 +34,11 @@ impl ApplicationHandler for App {
                     match event.logical_key.as_ref() {
                         Key::Named(NamedKey::Escape) | Key::Character("q") => event_loop.exit(),
                         Key::Named(NamedKey::ArrowRight) | Key::Character("n") => {
-                            self.index = (self.index + 1) % self.files.len();
+                            self.index = next(self.index, self.files.len());
                             self.show()
                         }
                         Key::Named(NamedKey::ArrowLeft) | Key::Character("p") => {
-                            self.index = (self.index + self.files.len() - 1) % self.files.len();
+                            self.index = prev(self.index, self.files.len());
                             self.show();
                         }
                         _ => {}
@@ -55,15 +55,23 @@ impl ApplicationHandler for App {
                 for p in buffer.iter_mut() {
                     *p = 0x00202020;
                 }
-                for y in 0..self.img.height().min(size.height) {
-                    for x in 0..self.img.width().min(size.width) {
-                        let px = self.img.get_pixel(x, y);
+                let (iw, ih) = (self.img.width(), self.img.height());
+                let scale = (size.width as f32 / iw as f32).min(size.height as f32 / ih as f32);
+                let dw = (iw as f32 * scale) as u32;
+                let dh = (ih as f32 * scale) as u32;
+                let (ox, oy) = ((size.width - dw) / 2, (size.height - dh) / 2);
+                for y in 0..dh {
+                    for x in 0..dw {
+                        let sx = ((x as f32 / scale) as u32).min(iw - 1);
+                        let sy = ((y as f32 / scale) as u32).min(ih - 1);
+                        let px = self.img.get_pixel(sx, sy);
                         let bg = if (x / 8 + y) % 2 == 0 { 0x99 } else { 0x66 };
                         let a = px[3] as u32;
                         let r = (px[0] as u32 * a + bg * (255 - a)) / 255;
                         let g = (px[1] as u32 * a + bg * (255 - a)) / 255;
                         let b = (px[2] as u32 * a + bg * (255 - a)) / 255;
-                        buffer[(y * size.width + x) as usize] = (r << 16) | (g << 8) | b;
+                        buffer[((oy + y) * size.width + ox + x) as usize] =
+                            (r << 16) | (g << 8) | b;
                     }
                 }
                 buffer.present().unwrap();
@@ -88,8 +96,8 @@ fn main() {
         headless(&args[2..]);
         return;
     }
+    let files = list_files(&args[1..]);
     let event_loop = EventLoop::new().unwrap();
-    let files = list_files(args.get(1).expect("usage: riv <image or folder>"));
     let img = load(&files[0]);
     let mut app = App {
         window: None,
@@ -102,18 +110,17 @@ fn main() {
 }
 
 fn headless(args: &[String]) {
-    let files = list_files(args.get(1).expect("usage: riv <image or folder>"));
+    let split = args
+        .iter()
+        .position(|a| a == "--keys")
+        .unwrap_or(args.len());
+    let files = list_files(&args[..split]);
     let mut index = 0;
-    let keys = if args.len() > 2 && args[1] == "--keys" {
-        args[2].clone()
-    } else {
-        String::new()
-    };
-
+    let keys = args.get(split + 1).cloned().unwrap_or_default();
     for k in keys.split_whitespace() {
         match k {
-            "n" | "right" => index = (index + 1) % files.len(),
-            "p" | "left" => index = (index + files.len() - 1) % files.len(),
+            "n" | "right" => index = next(index, files.len()),
+            "p" | "left" => index = prev(index, files.len()),
             _ => panic!("unknow key {k}"),
         }
     }
@@ -121,9 +128,22 @@ fn headless(args: &[String]) {
     println!("{} {}x{}", files[index], img.width(), img.height());
 }
 
-fn list_files(arg: &str) -> Vec<String> {
+fn next(i: usize, len: usize) -> usize {
+    (i + 1) % len
+}
+
+fn prev(i: usize, len: usize) -> usize {
+    (i + len - 1) % len
+}
+
+fn list_files(args: &[String]) -> Vec<String> {
     let mut files = Vec::new();
-    if std::path::Path::new(arg).is_dir() {
+    for arg in args {
+        if !std::path::Path::new(arg).is_dir() {
+            files.push(arg.to_string());
+            continue;
+        }
+        let mut in_dir = Vec::new();
         for entry in std::fs::read_dir(arg).unwrap() {
             let path = entry.unwrap().path().to_string_lossy().to_string();
             let lower = path.to_lowercase();
@@ -131,12 +151,15 @@ fn list_files(arg: &str) -> Vec<String> {
                 .iter()
                 .any(|e| lower.ends_with(e))
             {
-                files.push(path);
+                in_dir.push(path);
             }
         }
-        files.sort();
-    } else {
-        files.push(arg.to_string());
+        in_dir.sort();
+        files.extend(in_dir);
+    }
+    if files.is_empty() {
+        eprintln!("usage: riv <images or folders...>\nno images found");
+        std::process::exit(1);
     }
     files
 }
@@ -159,5 +182,18 @@ fn load(path: &str) -> image::RgbaImage {
             eprintln!("can't open {}: {}", path, e);
             image::RgbaImage::new(0, 0)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wraps_both_ways() {
+        assert_eq!(next(0, 3), 1);
+        assert_eq!(next(2, 3), 0);
+        assert_eq!(prev(0, 3), 2);
+        assert_eq!(prev(1, 3), 0);
     }
 }
