@@ -11,12 +11,14 @@ struct App {
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     img: image::RgbaImage,
-    path: String,
+    files: Vec<String>,
+    index: usize,
 }
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let attrs = Window::default_attributes().with_title(format!("{} - riv", self.path));
+        let title = format!("{} - imgview", self.files[self.index]);
+        let attrs = Window::default_attributes().with_title(title);
         let window = Rc::new(event_loop.create_window(attrs).unwrap());
         let context = softbuffer::Context::new(window.clone()).unwrap();
         self.surface = Some(softbuffer::Surface::new(&context, window.clone()).unwrap());
@@ -64,21 +66,37 @@ impl ApplicationHandler for App {
 
 fn main() {
     let event_loop = EventLoop::new().unwrap();
-    let path = std::env::args().nth(1).expect("usage: imgview <image>");
+    let arg = std::env::args()
+        .nth(1)
+        .expect("usage: riv <image or folder>");
+    let mut files = Vec::new();
+    if std::path::Path::new(&arg).is_dir() {
+        for entry in std::fs::read_dir(&arg).unwrap() {
+            files.push(entry.unwrap().path().to_string_lossy().to_string());
+        }
+    } else {
+        files.push(arg);
+    }
+    let img = load(&files[0]);
+    let mut app = App {
+        window: None,
+        surface: None,
+        img,
+        files,
+        index: 0,
+    };
+    event_loop.run_app(&mut app).unwrap();
+}
+
+fn load(path: &str) -> image::RgbaImage {
     let t = std::time::Instant::now();
-    let img = image::open(&path).unwrap().to_rgba8();
-    println!(
+    let img = image::open(path).unwrap().to_rgba8();
+    eprintln!(
         "loaded {} ({}x{}) in {:?}",
         path,
         img.width(),
         img.height(),
         t.elapsed()
     );
-    let mut app = App {
-        window: None,
-        surface: None,
-        img,
-        path,
-    };
-    event_loop.run_app(&mut app).unwrap();
+    img
 }
