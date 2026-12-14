@@ -12,6 +12,7 @@ struct App {
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     img: image::RgbaImage,
+    scaled: Option<image::RgbaImage>,
     files: Vec<String>,
     index: usize,
 }
@@ -61,24 +62,19 @@ impl ApplicationHandler for App {
                 let dw = (iw as f32 * scale) as u32;
                 let dh = (ih as f32 * scale) as u32;
                 let (ox, oy) = ((size.width - dw) / 2, (size.height - dh) / 2);
-                let small;
-                let (src, scale) = if scale < 1.0 {
-                    small = downscale(&self.img, dw, dh);
-                    (&small, 1.0)
-                } else {
-                    (&self.img, scale)
-                };
-                let (iw, ih) = (src.width(), src.height());
-                let xs: Vec<usize> = (0..dw)
-                    .map(|x| ((x as f32 / scale) as u32).min(iw - 1) as usize)
-                    .collect();
-                let raw = src.as_raw();
+                if self.scaled.as_ref().map(|s| s.dimensions()) != Some((dw, dh)) {
+                    self.scaled = Some(if scale < 1.0 {
+                        downscale(&self.img, dw, dh)
+                    } else {
+                        upscale(&self.img, dw, dh)
+                    });
+                }
+                let raw = self.scaled.as_ref().unwrap().as_raw();
                 for y in 0..dh {
-                    let sy = ((y as f32 / scale) as u32).min(ih - 1) as usize;
-                    let row = &raw[sy * iw as usize * 4..];
+                    let row = &raw[(y * dw * 4) as usize..];
                     let out = ((oy + y) * size.width + ox) as usize;
                     for x in 0..dw as usize {
-                        let px = &row[xs[x] * 4..xs[x] * 4 + 4];
+                        let px = &row[x * 4..x * 4 + 4];
                         let (mut r, mut g, mut b) = (px[0] as u32, px[1] as u32, px[2] as u32);
                         let a = px[3] as u32;
                         if a != 255 {
@@ -110,6 +106,7 @@ impl ApplicationHandler for App {
 impl App {
     fn show(&mut self) {
         self.img = load(&self.files[self.index]);
+        self.scaled = None;
         let window = self.window.as_ref().unwrap();
         window.set_title(&format!("{} - riv", self.files[self.index]));
         window.request_redraw();
@@ -129,6 +126,7 @@ fn main() {
         window: None,
         surface: None,
         img,
+        scaled: None,
         files,
         index: 0,
     };
@@ -233,6 +231,31 @@ fn downscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
             let n = ((y1 - y0) * (x1 - x0)) as u32;
             let px = [sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n].map(|v| v as u8);
             out.put_pixel(x as u32, y as u32, image::Rgba(px));
+        }
+    }
+    out
+}
+
+fn upscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
+    let (iw, ih) = (img.width(), img.height());
+    let mut out = image::RgbaImage::new(dw, dh);
+    for y in 0..dh {
+        let fy = ((y as f32 + 0.5) * ih as f32 / dh as f32 - 0.5).max(0.0);
+        let (y0, ty) = ((fy as u32).min(ih - 1), fy.fract());
+        let y1 = (y0 + 1).min(ih - 1);
+        for x in 0..dw {
+            let fx = ((x as f32 + 0.5) * iw as f32 / dw as f32 - 0.5).max(0.0);
+            let (x0, tx) = ((fx as u32).min(iw - 1), fx.fract());
+            let x1 = (x0 + 1).min(iw - 1);
+            let (a, b) = (img.get_pixel(x0, y0), img.get_pixel(x1, y0));
+            let (c, d) = (img.get_pixel(x0, y1), img.get_pixel(x1, y1));
+            let mut px = [0u8; 4];
+            for i in 0..4 {
+                let top = a[i] as f32 * (1.0 - tx) + b[i] as f32 * tx;
+                let bot = c[i] as f32 * (1.0 - tx) + d[i] as f32 * tx;
+                px[i] = (top * (1.0 - ty) + bot * ty).round() as u8;
+            }
+            out.put_pixel(x, y, image::Rgba(px));
         }
     }
     out
