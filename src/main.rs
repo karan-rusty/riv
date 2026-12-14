@@ -143,13 +143,21 @@ fn list_files(arg: &str) -> Vec<String> {
 
 fn load(path: &str) -> image::RgbaImage {
     let t = std::time::Instant::now();
-    let img = image::open(path).unwrap().to_rgba8();
-    eprintln!(
-        "loaded {} ({}x{}) in {:?}",
-        path,
-        img.width(),
-        img.height(),
-        t.elapsed()
-    );
-    img
+    match image::open(path) {
+        Ok(img) => {
+            let img = img.to_rgba8();
+            eprintln!(
+                "load {} ({}x{}) in {:?}",
+                path,
+                img.width(),
+                img.height(),
+                t.elapsed()
+            );
+            img
+        }
+        Err(e) => {
+            eprintln!("can't open {}: {}", path, e);
+            image::RgbaImage::new(0, 0)
+        }
+    }
 }
