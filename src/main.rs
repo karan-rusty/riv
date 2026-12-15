@@ -1,4 +1,4 @@
-// cache the shrunk image
+// past 4x zoom use
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
@@ -238,6 +238,9 @@ fn downscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
 
 fn upscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
     let (iw, ih) = (img.width(), img.height());
+    if dw >= iw * 4 {
+        return nearest(img, dw, dh);
+    }
     let mut out = image::RgbaImage::new(dw, dh);
     for y in 0..dh {
         let fy = ((y as f32 + 0.5) * ih as f32 / dh as f32 - 0.5).max(0.0);
@@ -261,6 +264,11 @@ fn upscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
     out
 }
 
+fn nearest(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
+    let (iw, ih) = (img.width(), img.height());
+    image::RgbaImage::from_fn(dw, dh, |x, y| *img.get_pixel(x * iw / dw, y * ih / dh))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +279,25 @@ mod tests {
         assert_eq!(next(2, 3), 0);
         assert_eq!(prev(0, 3), 2);
         assert_eq!(prev(1, 3), 0);
+    }
+
+    #[test]
+    fn box_filter_averages() {
+        let img = image::RgbaImage::from_fn(2, 2, |x, y| {
+            let v = if (x + y) % 2 == 0 { 0 } else { 255 };
+            image::Rgba([v, v, v, 255])
+        });
+        assert_eq!(
+            downscale(&img, 1, 1).get_pixel(0, 0).0,
+            [127, 127, 127, 255]
+        );
+    }
+
+    #[test]
+    fn big_zoom_is_nearest() {
+        let img = image::RgbaImage::from_fn(2, 1, |x, _| image::Rgba([x as u8 * 200, 0, 0, 255]));
+        let big = upscale(&img, 8, 4);
+        assert_eq!(big.get_pixel(3, 0)[0], 0);
+        assert_eq!(big.get_pixel(4, 0)[0], 200);
     }
 }
