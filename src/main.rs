@@ -106,33 +106,33 @@ impl ApplicationHandler for App {
                     }
                 }
                 if self.show_bar {
-                    let desc = describe(
-                        &self.files[self.index],
-                        &self.img,
-                        self.err.as_deref(),
-                        self.index,
-                        self.files.len(),
+                    let pos = format!("{}/{}", self.index + 1, self.files.len());
+                    let pos_w = text_width(&self.font, &pos);
+                    let room = size.width as f32 - pos_w - 32.0;
+                    let desc = describe(&self.files[self.index], &self.img, self.err.as_deref());
+                    let (w, h) = (size.width, size.height);
+                    draw_text(
+                        &mut buffer,
+                        w,
+                        h,
+                        &self.font,
+                        8,
+                        h as i32 - 9,
+                        &fit_text(&self.font, &desc, room),
                     );
                     draw_text(
                         &mut buffer,
-                        size.width,
-                        size.height,
+                        w,
+                        h,
                         &self.font,
-                        8,
-                        size.height as i32 - 9,
-                        &desc,
+                        (w as f32 - pos_w) as i32 - 8,
+                        h as i32 - 9,
+                        &pos,
                     );
-                };
-                if let Some(c) = caption.filter(|_| self.show_bar) {
-                    draw_text(
-                        &mut buffer,
-                        size.width,
-                        size.height,
-                        &self.font,
-                        8,
-                        size.height as i32 - 29,
-                        &c,
-                    );
+                    if let Some(c) = caption {
+                        let c = fit_text(&self.font, &c, w as f32 - 16.0);
+                        draw_text(&mut buffer, w, h, &self.font, 8, h as i32 - 29, &c);
+                    }
                 }
                 buffer.present().unwrap();
                 eprintln!(
@@ -222,10 +222,8 @@ fn headless(args: &[String]) {
     }
     let (img, err) = load(&files[index]);
     println!("{}", files[index]);
-    println!(
-        "{}",
-        describe(&files[index], &img, err.as_deref(), index, files.len())
-    );
+    let desc = describe(&files[index], &img, err.as_deref());
+    println!("{} · {}/{}", desc, index + 1, files.len());
     if let Some(c) = caption(&files[index]) {
         println!("{}", c);
     }
@@ -236,13 +234,7 @@ fn caption(path: &str) -> Option<String> {
     Some(text.trim().to_string())
 }
 
-fn describe(
-    path: &str,
-    img: &image::RgbaImage,
-    err: Option<&str>,
-    index: usize,
-    count: usize,
-) -> String {
+fn describe(path: &str, img: &image::RgbaImage, err: Option<&str>) -> String {
     let p = std::path::Path::new(path);
     let name = p.file_name().unwrap_or_default().to_string_lossy();
     let format = p
@@ -251,7 +243,7 @@ fn describe(
         .to_string_lossy()
         .to_uppercase();
     if let Some(e) = err {
-        return format!("{} · can't open: {} · {}/{}", name, e, index + 1, count);
+        return format!("{} · can't open: {}", name, e,);
     }
     let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let size = if bytes < 1024 {
@@ -262,16 +254,24 @@ fn describe(
         format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
     };
     let (w, h) = img.dimensions();
-    format!(
-        "{} · {} · {}×{} · {} · {}/{}",
-        name,
-        format,
-        w,
-        h,
-        size,
-        index + 1,
-        count
-    )
+    format!("{} · {} · {}×{} · {}", name, format, w, h, size,)
+}
+
+fn text_width(font: &fontdue::Font, text: &str) -> f32 {
+    text.chars()
+        .map(|c| font.metrics(c, 16.0).advance_width)
+        .sum()
+}
+
+fn fit_text(font: &fontdue::Font, text: &str, max_w: f32) -> String {
+    if text_width(font, text) <= max_w {
+        return text.to_string();
+    }
+    let mut s = text.to_string();
+    while !s.is_empty() && text_width(font, &s) + text_width(font, "…") > max_w {
+        s.pop();
+    }
+    s + "…"
 }
 
 fn next(i: usize, len: usize) -> usize {
