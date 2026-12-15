@@ -1,4 +1,3 @@
-// past 4x zoom use
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
@@ -8,14 +7,18 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
+const BAR_H: u32 = 28;
+
 struct App {
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     img: image::RgbaImage,
+    err: Option<String>,
     scaled: Option<image::RgbaImage>,
     files: Vec<String>,
     index: usize,
     font: fontdue::Font,
+    show_bar: bool,
 }
 
 impl ApplicationHandler for App {
@@ -43,6 +46,10 @@ impl ApplicationHandler for App {
                             self.index = prev(self.index, self.files.len());
                             self.show();
                         }
+                        Key::Character("i") => {
+                            self.show_bar = !self.show_bar;
+                            self.window.as_ref().unwrap().request_redraw();
+                        }
                         _ => {}
                     }
                 }
@@ -58,11 +65,18 @@ impl ApplicationHandler for App {
                 for p in buffer.iter_mut() {
                     *p = 0x00202020;
                 }
+                let caption = caption(&self.files[self.index]);
+                let bar_h = match (self.show_bar, caption.is_some()) {
+                    (false, _) => 0,
+                    (true, true) => BAR_H + 20,
+                    (true, false) => BAR_H,
+                };
+                let area_h = size.height.saturating_sub(bar_h);
                 let (iw, ih) = (self.img.width(), self.img.height());
-                let scale = (size.width as f32 / iw as f32).min(size.height as f32 / ih as f32);
+                let scale = (size.width as f32 / iw as f32).min(area_h as f32 / ih as f32);
                 let dw = (iw as f32 * scale) as u32;
                 let dh = (ih as f32 * scale) as u32;
-                let (ox, oy) = ((size.width - dw) / 2, (size.height - dh) / 2);
+                let (ox, oy) = ((size.width - dw) / 2, (area_h - dh) / 2);
                 if self.scaled.as_ref().map(|s| s.dimensions()) != Some((dw, dh)) {
                     self.scaled = Some(if scale < 1.0 {
                         downscale(&self.img, dw, dh)
@@ -91,16 +105,35 @@ impl ApplicationHandler for App {
                         buffer[out + x] = (r << 16) | (g << 8) | b;
                     }
                 }
-                let name = self.files[self.index].clone();
-                draw_text(
-                    &mut buffer,
-                    size.width,
-                    size.height,
-                    &self.font,
-                    8,
-                    size.height as i32 - 8,
-                    &name,
-                );
+                if self.show_bar {
+                    let desc = describe(
+                        &self.files[self.index],
+                        &self.img,
+                        self.err.as_deref(),
+                        self.index,
+                        self.files.len(),
+                    );
+                    draw_text(
+                        &mut buffer,
+                        size.width,
+                        size.height,
+                        &self.font,
+                        8,
+                        size.height as i32 - 9,
+                        &desc,
+                    );
+                };
+                if let Some(c) = caption.filter(|_| self.show_bar) {
+                    draw_text(
+                        &mut buffer,
+                        size.width,
+                        size.height,
+                        &self.font,
+                        8,
+                        size.height as i32 - 29,
+                        &c,
+                    );
+                }
                 buffer.present().unwrap();
                 eprintln!(
                     "redraw {}x{} took {:?}",
@@ -116,7 +149,7 @@ impl ApplicationHandler for App {
 
 impl App {
     fn show(&mut self) {
-        self.img = load(&self.files[self.index]);
+        (self.img, self.err) = load(&self.files[self.index]);
         self.scaled = None;
         let window = self.window.as_ref().unwrap();
         window.set_title(&format!("{} - riv", self.files[self.index]));
@@ -132,17 +165,19 @@ fn main() {
     }
     let files = list_files(&args[1..]);
     let event_loop = EventLoop::new().unwrap();
-    let img = load(&files[0]);
-    let ttf = include_bytes!("/usr/share/fonts/truetype/dejavu/dejavu/DejaVuSans.ttf");
+    let (img, err) = load(&files[0]);
+    let ttf = include_bytes!("/usr/share/fonts/Adwaita/AdwaitaMono-Bold.ttf");
     let font = fontdue::Font::from_bytes(&ttf[..], fontdue::FontSettings::default()).unwrap();
     let mut app = App {
         window: None,
         surface: None,
         img,
+        err,
         scaled: None,
         files,
         index: 0,
         font,
+        show_bar: true,
     };
     event_loop.run_app(&mut app).unwrap();
 }
@@ -185,8 +220,58 @@ fn headless(args: &[String]) {
             _ => panic!("unknow key {k}"),
         }
     }
-    let img = load(&files[index]);
-    println!("{} {}x{}", files[index], img.width(), img.height());
+    let (img, err) = load(&files[index]);
+    println!("{}", files[index]);
+    println!(
+        "{}",
+        describe(&files[index], &img, err.as_deref(), index, files.len())
+    );
+    if let Some(c) = caption(&files[index]) {
+        println!("{}", c);
+    }
+}
+
+fn caption(path: &str) -> Option<String> {
+    let text = std::fs::read_to_string(format!("{}.txt", path)).ok()?;
+    Some(text.trim().to_string())
+}
+
+fn describe(
+    path: &str,
+    img: &image::RgbaImage,
+    err: Option<&str>,
+    index: usize,
+    count: usize,
+) -> String {
+    let p = std::path::Path::new(path);
+    let name = p.file_name().unwrap_or_default().to_string_lossy();
+    let format = p
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_uppercase();
+    if let Some(e) = err {
+        return format!("{} · can't open: {} · {}/{}", name, e, index + 1, count);
+    }
+    let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let size = if bytes < 1024 {
+        format!("{} B", bytes)
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
+    };
+    let (w, h) = img.dimensions();
+    format!(
+        "{} · {} · {}×{} · {} · {}/{}",
+        name,
+        format,
+        w,
+        h,
+        size,
+        index + 1,
+        count
+    )
 }
 
 fn next(i: usize, len: usize) -> usize {
@@ -225,23 +310,23 @@ fn list_files(args: &[String]) -> Vec<String> {
     files
 }
 
-fn load(path: &str) -> image::RgbaImage {
+fn load(path: &str) -> (image::RgbaImage, Option<String>) {
     let t = std::time::Instant::now();
     match image::open(path) {
         Ok(img) => {
             let img = img.to_rgba8();
             eprintln!(
-                "load {} ({}x{}) in {:?}",
+                "loaded {} ({}x{}) in {:?}",
                 path,
                 img.width(),
                 img.height(),
                 t.elapsed()
             );
-            img
+            (img, None)
         }
         Err(e) => {
             eprintln!("can't open {}: {}", path, e);
-            image::RgbaImage::new(0, 0)
+            (image::RgbaImage::new(0, 0), Some(e.to_string()))
         }
     }
 }
