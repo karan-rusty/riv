@@ -133,8 +133,8 @@ fn main() {
     let files = list_files(&args[1..]);
     let event_loop = EventLoop::new().unwrap();
     let img = load(&files[0]);
-    let ttf = std::fs::read("/usr/share/fonts/truetype/dejavu/dejavu/DejaVuSans.ttf").unwrap();
-    let font = fontdue::Font::from_bytes(ttf, fontdue::FontSettings::default()).unwrap();
+    let ttf = include_bytes!("/usr/share/fonts/truetype/dejavu/dejavu/DejaVuSans.ttf");
+    let font = fontdue::Font::from_bytes(&ttf[..], fontdue::FontSettings::default()).unwrap();
     let mut app = App {
         window: None,
         surface: None,
