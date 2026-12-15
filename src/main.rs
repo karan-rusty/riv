@@ -15,6 +15,7 @@ struct App {
     scaled: Option<image::RgbaImage>,
     files: Vec<String>,
     index: usize,
+    font: fontdue::Font,
 }
 
 impl ApplicationHandler for App {
@@ -90,6 +91,16 @@ impl ApplicationHandler for App {
                         buffer[out + x] = (r << 16) | (g << 8) | b;
                     }
                 }
+                let name = self.files[self.index].clone();
+                draw_text(
+                    &mut buffer,
+                    size.width,
+                    size.height,
+                    &self.font,
+                    8,
+                    size.height as i32 - 8,
+                    &name,
+                );
                 buffer.present().unwrap();
                 eprintln!(
                     "redraw {}x{} took {:?}",
@@ -122,6 +133,8 @@ fn main() {
     let files = list_files(&args[1..]);
     let event_loop = EventLoop::new().unwrap();
     let img = load(&files[0]);
+    let ttf = std::fs::read("/usr/share/fonts/truetype/dejavu/dejavu/DejaVuSans.ttf").unwrap();
+    let font = fontdue::Font::from_bytes(ttf, fontdue::FontSettings::default()).unwrap();
     let mut app = App {
         window: None,
         surface: None,
@@ -129,8 +142,32 @@ fn main() {
         scaled: None,
         files,
         index: 0,
+        font,
     };
     event_loop.run_app(&mut app).unwrap();
+}
+
+fn draw_text(buf: &mut [u32], w: u32, h: u32, font: &fontdue::Font, x: i32, y: i32, text: &str) {
+    let mut pen = x as f32;
+    for ch in text.chars() {
+        let (m, cov) = font.rasterize(ch, 16.0);
+        let gx = pen as i32 + m.xmin;
+        let gy = y - m.height as i32 - m.ymin;
+        for row in 0..m.height {
+            for col in 0..m.width {
+                let (px, py) = (gx + col as i32, gy + row as i32);
+                if px < 0 || py < 0 || px >= w as i32 || py >= h as i32 {
+                    continue;
+                }
+                let a = cov[row * m.width + col] as u32;
+                let i = (py as u32 * w + px as u32) as usize;
+                let old = buf[i];
+                let mix = |s: u32| (((old >> s) & 255) * (255 - a) + 255 * a) / 255;
+                buf[i] = (mix(16) << 16) | (mix(8) << 8) | mix(0);
+            }
+        }
+        pen += m.advance_width;
+    }
 }
 
 fn headless(args: &[String]) {
