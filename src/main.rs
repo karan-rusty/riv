@@ -1,5 +1,8 @@
+// in a narrow window a long
 use std::num::NonZeroU32;
 use std::rc::Rc;
+
+mod bitmap;
 
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
@@ -163,6 +166,10 @@ fn main() {
         headless(&args[2..]);
         return;
     }
+    if args.len() > 3 && args[1] == "--dump" {
+        dump(&args[2], &args[3]);
+        return;
+    }
     let files = list_files(&args[1..]);
     let event_loop = EventLoop::new().unwrap();
     let (img, err) = load(&files[0]);
@@ -180,6 +187,19 @@ fn main() {
         show_bar: true,
     };
     event_loop.run_app(&mut app).unwrap();
+}
+
+fn dump(path: &str, out: &str) {
+    let (img, err) = load(path);
+    if let Some(e) = err {
+        eprintln!("can't open {}: {}", path, e);
+        std::process::exit(1);
+    }
+    let mut data = format!("P6\n{} {}\n255\n", img.width(), img.height()).into_bytes();
+    for px in img.pixels() {
+        data.extend_from_slice(&px.0[..3]);
+    }
+    std::fs::write(out, data).unwrap();
 }
 
 fn draw_text(buf: &mut [u32], w: u32, h: u32, font: &fontdue::Font, x: i32, y: i32, text: &str) {
