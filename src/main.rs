@@ -2,6 +2,7 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 
 mod bitmap;
+mod bmp;
 mod ppm;
 
 use winit::application::ApplicationHandler;
@@ -351,9 +352,17 @@ fn load(path: &str) -> (image::RgbaImage, Option<String>) {
 }
 
 fn decode(path: &str) -> Result<image::RgbaImage, String> {
-    if path.to_lowercase().ends_with(".ppm") {
+    let lower = path.to_lowercase();
+    let mine: Option<fn(&[u8]) -> Result<bitmap::Bitmap, String>> = if lower.ends_with(".ppm") {
+        Some(ppm::decode)
+    } else if lower.ends_with(".bmp") {
+        Some(bmp::decode)
+    } else {
+        None
+    };
+    if let Some(decoder) = mine {
         let data = std::fs::read(path).map_err(|e| e.to_string())?;
-        return Ok(ppm::decode(&data)?.into_rgba_image());
+        return Ok(decoder(&data)?.into_rgba_image());
     }
     image::open(path)
         .map(|img| img.to_rgba8())
