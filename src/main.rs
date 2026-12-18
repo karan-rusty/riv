@@ -1,8 +1,8 @@
-// in a narrow window a long
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
 mod bitmap;
+mod ppm;
 
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
@@ -332,9 +332,8 @@ fn list_files(args: &[String]) -> Vec<String> {
 
 fn load(path: &str) -> (image::RgbaImage, Option<String>) {
     let t = std::time::Instant::now();
-    match image::open(path) {
+    match decode(path) {
         Ok(img) => {
-            let img = img.to_rgba8();
             eprintln!(
                 "loaded {} ({}x{}) in {:?}",
                 path,
@@ -346,9 +345,19 @@ fn load(path: &str) -> (image::RgbaImage, Option<String>) {
         }
         Err(e) => {
             eprintln!("can't open {}: {}", path, e);
-            (image::RgbaImage::new(0, 0), Some(e.to_string()))
+            (image::RgbaImage::new(0, 0), Some(e))
         }
     }
+}
+
+fn decode(path: &str) -> Result<image::RgbaImage, String> {
+    if path.to_lowercase().ends_with(".ppm") {
+        let data = std::fs::read(path).map_err(|e| e.to_string())?;
+        return Ok(ppm::decode(&data)?.into_rgba_image());
+    }
+    image::open(path)
+        .map(|img| img.to_rgba8())
+        .map_err(|e| e.to_string())
 }
 
 fn downscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
