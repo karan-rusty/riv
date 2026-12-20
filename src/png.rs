@@ -47,3 +47,40 @@ pub fn header(chunks: &[(&[u8], &[u8])]) -> Result<Header, String> {
         interlace: ihdr[12],
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk(kind: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut c = (body.len() as u32).to_be_bytes().to_vec();
+        c.extend_from_slice(kind);
+        c.extend_from_slice(body);
+        c.extend_from_slice(&[0; 4]);
+        c
+    }
+
+    #[test]
+    fn reads_chunks_and_header() {
+        let mut data = SIGNATURE.to_vec();
+        data.extend(chunk(b"IHDR", &[0, 0, 1, 0, 0, 0, 0, 2, 8, 6, 0, 0, 0]));
+        data.extend(chunk(b"IDAT", &[1, 2, 3]));
+        data.extend(chunk(b"IEND", &[]));
+        let c = chunks(&data).unwrap();
+        assert_eq!(c.len(), 3);
+        assert_eq!(c[1], (&b"IDAT"[..], &[1u8, 2, 3][..]));
+        let h = header(&c).unwrap();
+        assert_eq!(
+            (h.width, h.height, h.bit_depth, h.color_type),
+            (256, 2, 8, 6)
+        );
+    }
+
+    #[test]
+    fn cut_short_or_wrong_signature() {
+        let mut data = SIGNATURE.to_vec();
+        data.extend_from_slice(&[0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0]);
+        assert!(chunks(&data).is_err());
+        assert!(chunks(b"GIF89a").is_err());
+    }
+}
