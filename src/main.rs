@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 mod bitmap;
 mod bmp;
+mod png;
 mod ppm;
 
 use winit::application::ApplicationHandler;
@@ -16,8 +17,7 @@ const BAR_H: u32 = 28;
 struct App {
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
-    img: image::RgbaImage,
-    err: Option<String>,
+    cur: Loaded,
     scaled: Option<image::RgbaImage>,
     files: Vec<String>,
     index: usize,
@@ -76,16 +76,16 @@ impl ApplicationHandler for App {
                     (true, false) => BAR_H,
                 };
                 let area_h = size.height.saturating_sub(bar_h);
-                let (iw, ih) = (self.img.width(), self.img.height());
+                let (iw, ih) = self.cur.img.dimensions();
                 let scale = (size.width as f32 / iw as f32).min(area_h as f32 / ih as f32);
                 let dw = (iw as f32 * scale) as u32;
                 let dh = (ih as f32 * scale) as u32;
                 let (ox, oy) = ((size.width - dw) / 2, (area_h - dh) / 2);
                 if self.scaled.as_ref().map(|s| s.dimensions()) != Some((dw, dh)) {
                     self.scaled = Some(if scale < 1.0 {
-                        downscale(&self.img, dw, dh)
+                        downscale(&self.cur.img, dw, dh)
                     } else {
-                        upscale(&self.img, dw, dh)
+                        upscale(&self.cur.img, dw, dh)
                     });
                 }
                 let raw = self.scaled.as_ref().unwrap().as_raw();
@@ -113,7 +113,7 @@ impl ApplicationHandler for App {
                     let pos = format!("{}/{}", self.index + 1, self.files.len());
                     let pos_w = text_width(&self.font, &pos);
                     let room = size.width as f32 - pos_w - 32.0;
-                    let desc = describe(&self.files[self.index], &self.img, self.err.as_deref());
+                    let desc = describe(&self.files[self.index], &self.cur);
                     let (w, h) = (size.width, size.height);
                     draw_text(
                         &mut buffer,
@@ -153,7 +153,7 @@ impl ApplicationHandler for App {
 
 impl App {
     fn show(&mut self) {
-        (self.img, self.err) = load(&self.files[self.index]);
+        self.cur = load(&self.files[self.index]);
         self.scaled = None;
         let window = self.window.as_ref().unwrap();
         window.set_title(&format!("{} - riv", self.files[self.index]));
@@ -173,14 +173,13 @@ fn main() {
     }
     let files = list_files(&args[1..]);
     let event_loop = EventLoop::new().unwrap();
-    let (img, err) = load(&files[0]);
+    let cur = load(&files[0]);
     let ttf = include_bytes!("/usr/share/fonts/Adwaita/AdwaitaMono-Bold.ttf");
     let font = fontdue::Font::from_bytes(&ttf[..], fontdue::FontSettings::default()).unwrap();
     let mut app = App {
         window: None,
         surface: None,
-        img,
-        err,
+        cur,
         scaled: None,
         files,
         index: 0,
@@ -191,11 +190,12 @@ fn main() {
 }
 
 fn dump(path: &str, out: &str) {
-    let (img, err) = load(path);
-    if let Some(e) = err {
+    let cur = load(path);
+    if let Some(e) = cur.error {
         eprintln!("can't open {}: {}", path, e);
         std::process::exit(1);
     }
+    let img = cur.img;
     let mut data = format!("P6\n{} {}\n255\n", img.width(), img.height()).into_bytes();
     for px in img.pixels() {
         data.extend_from_slice(&px.0[..3]);
@@ -241,9 +241,9 @@ fn headless(args: &[String]) {
             _ => panic!("unknow key {k}"),
         }
     }
-    let (img, err) = load(&files[index]);
+    let cur = load(&files[index]);
     println!("{}", files[index]);
-    let desc = describe(&files[index], &img, err.as_deref());
+    let desc = describe(&files[index], &cur);
     println!("{} · {}/{}", desc, index + 1, files.len());
     if let Some(c) = caption(&files[index]) {
         println!("{}", c);
@@ -255,15 +255,12 @@ fn caption(path: &str) -> Option<String> {
     Some(text.trim().to_string())
 }
 
-fn describe(path: &str, img: &image::RgbaImage, err: Option<&str>) -> String {
-    let p = std::path::Path::new(path);
-    let name = p.file_name().unwrap_or_default().to_string_lossy();
-    let format = p
-        .extension()
+fn describe(path: &str, cur: &Loaded) -> String {
+    let name = std::path::Path::new(path)
+        .file_name()
         .unwrap_or_default()
-        .to_string_lossy()
-        .to_uppercase();
-    if let Some(e) = err {
+        .to_string_lossy();
+    if let Some(e) = &cur.error {
         return format!("{} · can't open: {}", name, e,);
     }
     let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
@@ -274,8 +271,8 @@ fn describe(path: &str, img: &image::RgbaImage, err: Option<&str>) -> String {
     } else {
         format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
     };
-    let (w, h) = img.dimensions();
-    format!("{} · {} · {}×{} · {}", name, format, w, h, size,)
+    let (w, h) = cur.img.dimensions();
+    format!("{} · {} · {}×{} · {}", name, cur.format, w, h, size,)
 }
 
 fn text_width(font: &fontdue::Font, text: &str) -> f32 {
@@ -331,10 +328,16 @@ fn list_files(args: &[String]) -> Vec<String> {
     files
 }
 
-fn load(path: &str) -> (image::RgbaImage, Option<String>) {
+struct Loaded {
+    img: image::RgbaImage,
+    format: &'static str,
+    error: Option<String>,
+}
+
+fn load(path: &str) -> Loaded {
     let t = std::time::Instant::now();
     match decode(path) {
-        Ok(img) => {
+        Ok((img, format)) => {
             eprintln!(
                 "loaded {} ({}x{}) in {:?}",
                 path,
@@ -342,31 +345,37 @@ fn load(path: &str) -> (image::RgbaImage, Option<String>) {
                 img.height(),
                 t.elapsed()
             );
-            (img, None)
+            Loaded {
+                img,
+                format,
+                error: None,
+            }
         }
         Err(e) => {
             eprintln!("can't open {}: {}", path, e);
-            (image::RgbaImage::new(0, 0), Some(e))
+            Loaded {
+                img: image::RgbaImage::new(0, 0),
+                format: "",
+                error: Some(e),
+            }
         }
     }
 }
 
-fn decode(path: &str) -> Result<image::RgbaImage, String> {
-    let lower = path.to_lowercase();
-    let mine: Option<fn(&[u8]) -> Result<bitmap::Bitmap, String>> = if lower.ends_with(".ppm") {
-        Some(ppm::decode)
-    } else if lower.ends_with(".bmp") {
-        Some(bmp::decode)
-    } else {
-        None
-    };
-    if let Some(decoder) = mine {
-        let data = std::fs::read(path).map_err(|e| e.to_string())?;
-        return Ok(decoder(&data)?.into_rgba_image());
+fn decode(path: &str) -> Result<(image::RgbaImage, &'static str), String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    match data.get(..2) {
+        Some(b"BM") => return Ok((bmp::decode(&data)?.into_rgba_image(), "BMP")),
+        Some(b"P3") | Some(b"P6") => return Ok((ppm::decode(&data)?.into_rgba_image(), "PPM")),
+        _ => {}
     }
-    image::open(path)
-        .map(|img| img.to_rgba8())
-        .map_err(|e| e.to_string())
+    let (fmt, name) = match image::guess_format(&data) {
+        Ok(image::ImageFormat::Png) => (image::ImageFormat::Png, "PNG"),
+        Ok(image::ImageFormat::Jpeg) => (image::ImageFormat::Jpeg, "JPEG"),
+        _ => return Err("not an image format i know".into()),
+    };
+    let img = image::load_from_memory_with_format(&data, fmt).map_err(|e| e.to_string())?;
+    Ok((img.to_rgba8(), name))
 }
 
 fn downscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
