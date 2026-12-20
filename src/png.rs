@@ -48,6 +48,56 @@ pub fn header(chunks: &[(&[u8], &[u8])]) -> Result<Header, String> {
     })
 }
 
+pub fn unfilter(raw: &[u8], width: usize, height: usize, bpp: usize) -> Result<Vec<u8>, String> {
+    let stride = width * bpp;
+    if raw.len() < height * (stride + 1) {
+        return Err("png image data is too short".into());
+    }
+    let mut out = vec![0u8; height * stride];
+    for y in 0..height {
+        let filter = raw[y * (stride + 1)];
+        let src = &raw[y * (stride + 1) + 1..][..stride];
+        let (above, rest) = out.split_at_mut(y * stride);
+        let prev = if y > 0 {
+            &above[(y - 1) * stride..]
+        } else {
+            &[][..]
+        };
+        let row = &mut rest[..stride];
+        for x in 0..stride {
+            let a = if x >= bpp { row[x - bpp] } else { 0 };
+            let b = if y > 0 { prev[x] } else { 0 };
+            let c = if y > 0 && x >= bpp { prev[x - bpp] } else { 0 };
+            let guess = match filter {
+                0 => 0,
+                1 => a,
+                2 => b,
+                3 => ((a as u16 + b as u16) / 2) as u8,
+                4 => paeth(a, b, c),
+                f => return Err(format!("bad png filter type {f}")),
+            };
+            row[x] = src[x].wrapping_add(guess);
+        }
+    }
+    Ok(out)
+}
+
+fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let p = a as i16 + b as i16 - c as i16;
+    let (pa, pb, pc) = (
+        (p - a as i16).abs(),
+        (p - b as i16).abs(),
+        (p - c as i16).abs(),
+    );
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,5 +132,19 @@ mod tests {
         data.extend_from_slice(&[0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0]);
         assert!(chunks(&data).is_err());
         assert!(chunks(b"GIF89a").is_err());
+    }
+
+    #[test]
+    fn unfilter_each_type() {
+        let raw = [1, 10, 5, 2, 1, 1];
+        assert_eq!(unfilter(&raw, 2, 2, 1).unwrap(), vec![10, 15, 11, 16]);
+        let avg = [1, 10, 5, 3, 1, 1];
+        assert_eq!(unfilter(&avg, 2, 2, 1).unwrap(), vec![10, 15, 6, 11]);
+        let paeth_rows = [0, 10, 15, 4, 1, 1];
+        assert_eq!(
+            unfilter(&paeth_rows, 2, 2, 1).unwrap(),
+            vec![10, 15, 11, 16]
+        );
+        assert!(unfilter(&[9, 0], 1, 1, 1).is_err());
     }
 }
