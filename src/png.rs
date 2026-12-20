@@ -1,4 +1,5 @@
-// start on png: walk
+use crate::bitmap::Bitmap;
+
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 
 pub struct Header {
@@ -96,6 +97,61 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     } else {
         c
     }
+}
+
+pub fn decode(data: &[u8]) -> Result<Bitmap, String> {
+    let chunks = chunks(data)?;
+    let h = header(&chunks)?;
+    if h.bit_depth != 8 {
+        return Err(format!("{} bit png not supported", h.bit_depth));
+    }
+    if h.interlace != 0 {
+        return Err("interlaced png not supported".into());
+    }
+    let channels = match h.color_type {
+        0 | 3 => 1,
+        2 => 3,
+        4 => 2,
+        6 => 4,
+        c => return Err(format!("bad png color type {c}")),
+    };
+    let find = |kind: &[u8]| chunks.iter().find(|c| c.0 == kind).map(|c| c.1);
+    let idat: Vec<u8> = chunks
+        .iter()
+        .filter(|c| c.0 == b"IDAT")
+        .flat_map(|c| c.1.iter().copied())
+        .collect();
+    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&idat)
+        .map_err(|e| format!("png data doesn't inflate: {:?}", e.status))?;
+    let (w, hgt) = (h.width as usize, h.height as usize);
+    let px = unfilter(&raw, w, hgt, channels)?;
+    let rgba: Vec<u8> = match h.color_type {
+        0 => px.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        2 => px.chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        4 => px
+            .chunks(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        6 => px,
+        _ => {
+            let plte = find(b"PLTE").ok_or("palette png without a PLTE chunk")?;
+            let trns = find(b"tRNs").unwrap_or(&[]);
+            let mut out = Vec::with_capacity(w * hgt * 4);
+            for &i in &px {
+                let i = i as usize;
+                let rgb = plte
+                    .get(i * 3..i * 3 + 3)
+                    .ok_or("png palette index out of range")?;
+                out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], *trns.get(i).unwrap_or(&255)]);
+            }
+            out
+        }
+    };
+    Ok(Bitmap {
+        width: h.width,
+        height: h.height,
+        rgba,
+    })
 }
 
 #[cfg(test)]

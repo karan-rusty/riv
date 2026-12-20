@@ -367,13 +367,13 @@ fn decode(path: &str) -> Result<(image::RgbaImage, &'static str), String> {
     match data.get(..2) {
         Some(b"BM") => return Ok((bmp::decode(&data)?.into_rgba_image(), "BMP")),
         Some(b"P3") | Some(b"P6") => return Ok((ppm::decode(&data)?.into_rgba_image(), "PPM")),
+        Some(b"\x89P") => return Ok((png::decode(&data)?.into_rgba_image(), "PNG")),
         _ => {}
     }
-    let (fmt, name) = match image::guess_format(&data) {
-        Ok(image::ImageFormat::Png) => (image::ImageFormat::Png, "PNG"),
-        Ok(image::ImageFormat::Jpeg) => (image::ImageFormat::Jpeg, "JPEG"),
-        _ => return Err("not an image format i know".into()),
-    };
+    if !matches!(image::guess_format(&data), Ok(image::ImageFormat::Jpeg)) {
+        return Err("not an image format i know".into());
+    }
+    let (fmt, name) = (image::ImageFormat::Jpeg, "JPEG");
     let img = image::load_from_memory_with_format(&data, fmt).map_err(|e| e.to_string())?;
     Ok((img.to_rgba8(), name))
 }
