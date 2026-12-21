@@ -55,6 +55,7 @@ pub fn unfilter(raw: &[u8], width: usize, height: usize, bpp: usize) -> Result<V
         return Err("png image data is too short".into());
     }
     let mut out = vec![0u8; height * stride];
+    let zeros = vec![0u8; stride];
     for y in 0..height {
         let filter = raw[y * (stride + 1)];
         let src = &raw[y * (stride + 1) + 1..][..stride];
@@ -62,22 +63,28 @@ pub fn unfilter(raw: &[u8], width: usize, height: usize, bpp: usize) -> Result<V
         let prev = if y > 0 {
             &above[(y - 1) * stride..]
         } else {
-            &[][..]
+            &zeros[..]
         };
         let row = &mut rest[..stride];
-        for x in 0..stride {
-            let a = if x >= bpp { row[x - bpp] } else { 0 };
-            let b = if y > 0 { prev[x] } else { 0 };
-            let c = if y > 0 && x >= bpp { prev[x - bpp] } else { 0 };
-            let guess = match filter {
-                0 => 0,
-                1 => a,
-                2 => b,
-                3 => ((a as u16 + b as u16) / 2) as u8,
-                4 => paeth(a, b, c),
-                f => return Err(format!("bad png filter type {f}")),
-            };
-            row[x] = src[x].wrapping_add(guess);
+        match filter {
+            0 => row.copy_from_slice(src),
+            1 => (0..stride).for_each(|x| {
+                row[x] = src[x].wrapping_add(if x >= bpp { row[x - bpp] } else { 0 })
+            }),
+            2 => (0..stride).for_each(|x| row[x] = src[x].wrapping_add(prev[x])),
+            3 => (0..stride).for_each(|x| {
+                let a = if x >= bpp { row[x - bpp] } else { 0 };
+                row[x] = src[x].wrapping_add(((a as u16 + prev[x] as u16) / 2) as u8)
+            }),
+            4 => (0..stride).for_each(|x| {
+                let (a, c) = if x >= bpp {
+                    (row[x - bpp], prev[x - bpp])
+                } else {
+                    (0, 0)
+                };
+                row[x] = src[x].wrapping_add(paeth(a, prev[x], c))
+            }),
+            f => return Err(format!("bad png filter type {f}")),
         }
     }
     Ok(out)
@@ -116,11 +123,10 @@ pub fn decode(data: &[u8]) -> Result<Bitmap, String> {
         c => return Err(format!("bad png color type {c}")),
     };
     let find = |kind: &[u8]| chunks.iter().find(|c| c.0 == kind).map(|c| c.1);
-    let idat: Vec<u8> = chunks
-        .iter()
-        .filter(|c| c.0 == b"IDAT")
-        .flat_map(|c| c.1.iter().copied())
-        .collect();
+    let mut idat = Vec::new();
+    for (_, body) in chunks.iter().filter(|c| c.0 == b"IDAT") {
+        idat.extend_from_slice(body);
+    }
     let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&idat)
         .map_err(|e| format!("png data doesn't inflate: {:?}", e.status))?;
     let (w, hgt) = (h.width as usize, h.height as usize);
