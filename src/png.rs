@@ -26,6 +26,15 @@ pub fn chunks(data: &[u8]) -> Result<Vec<(&[u8], &[u8])>, String> {
         let body = data
             .get(pos + 8..pos + 8 + len)
             .ok_or("png chunk is cut short")?;
+        let crc = data
+            .get(pos + 8 + len..pos + 12 + len)
+            .ok_or("png chunk is cut short")?;
+        if be32(crc) != crc32(&data[pos + 4..pos + 8 + len]) {
+            return Err(format!(
+                "png {} chunk is corrupt (crc mismatch)",
+                String::from_utf8_lossy(kind)
+            ));
+        }
         out.push((kind, body));
         pos += 12 + len;
         if kind == b"IEND" {
@@ -33,6 +42,32 @@ pub fn chunks(data: &[u8]) -> Result<Vec<(&[u8], &[u8])>, String> {
         }
     }
     Ok(out)
+}
+
+const CRC_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut n = 0;
+    while n < 256 {
+        let mut c = n as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 1 != 0 {
+                0xedb88320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+            k += 1;
+        }
+        table[n] = c;
+        n += 1;
+    }
+    table
+};
+
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0u32, |c, &b| {
+        CRC_TABLE[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8)
+    })
 }
 
 pub fn header(chunks: &[(&[u8], &[u8])]) -> Result<Header, String> {
@@ -168,8 +203,13 @@ mod tests {
         let mut c = (body.len() as u32).to_be_bytes().to_vec();
         c.extend_from_slice(kind);
         c.extend_from_slice(body);
-        c.extend_from_slice(&[0; 4]);
+        c.extend_from_slice(&crc32(&c[4..]).to_be_bytes());
         c
+    }
+
+    #[test]
+    fn crc_of_iend() {
+        assert_eq!(crc32(b"IEND"), 0xae426082);
     }
 
     #[test]
@@ -253,7 +293,11 @@ mod tests {
     fn rejects_what_it_cant_do() {
         let mut data = png(1, 1, 0, &[0, 0], &[]);
         data[24] = 16;
+        let crc = crc32(&data[12..29]);
+        data[29..33].copy_from_slice(&crc.to_be_bytes());
         assert!(decode(&data).unwrap_err().contains("16 bit"));
+        data[24] = 8;
+        assert!(decode(&data).unwrap_err().contains("crc"));
         let data = png(2, 1, 3, &[0, 0, 5], &[(b"PLTE", &[1, 2, 3])]);
         assert!(decode(&data).unwrap_err().contains("palette index"));
     }
