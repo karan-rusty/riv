@@ -351,14 +351,11 @@ fn load(path: &str) -> Loaded {
                 error: None,
             }
         }
-        Err(e) => {
-            eprintln!("can't open {}: {}", path, e);
-            Loaded {
-                img: image::RgbaImage::new(0, 0),
-                format: "",
-                error: Some(e),
-            }
-        }
+        Err(e) => Loaded {
+            img: image::RgbaImage::new(0, 0),
+            format: "",
+            error: Some(e),
+        },
     }
 }
 

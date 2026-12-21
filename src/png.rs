@@ -209,4 +209,52 @@ mod tests {
         );
         assert!(unfilter(&[9, 0], 1, 1, 1).is_err());
     }
+
+    fn png(w: u32, h: u32, color_type: u8, scanlines: &[u8], extra: &[(&[u8], &[u8])]) -> Vec<u8> {
+        let mut ihdr = w.to_be_bytes().to_vec();
+        ihdr.extend_from_slice(&h.to_be_bytes());
+        ihdr.extend_from_slice(&[8, color_type, 0, 0, 0]);
+        let mut data = SIGNATURE.to_vec();
+        data.extend(chunk(b"IHDR", &ihdr));
+        for (kind, body) in extra {
+            data.extend(chunk(kind, body));
+        }
+        data.extend(chunk(
+            b"IDAT",
+            &miniz_oxide::deflate::compress_to_vec_zlib(scanlines, 6),
+        ));
+        data.extend(chunk(b"IEND", &[]));
+        data
+    }
+
+    #[test]
+    fn palette_with_transparency() {
+        let (plte, trns) = ([255, 0, 0, 0, 255, 0], [128]);
+        let data = png(2, 1, 3, &[0, 0, 1], &[(b"PLTE", &plte), (b"tRNs", &trns)]);
+        assert_eq!(
+            decode(&data).unwrap().rgba,
+            vec![255, 0, 0, 128, 0, 255, 0, 255]
+        );
+    }
+
+    #[test]
+    fn gray_and_gray_alpha() {
+        assert_eq!(
+            decode(&png(1, 1, 0, &[0, 77], &[])).unwrap().rgba,
+            vec![77, 77, 77, 255]
+        );
+        assert_eq!(
+            decode(&png(1, 1, 4, &[0, 77, 200], &[])).unwrap().rgba,
+            vec![77, 77, 77, 200]
+        );
+    }
+
+    #[test]
+    fn rejects_what_it_cant_do() {
+        let mut data = png(1, 1, 0, &[0, 0], &[]);
+        data[24] = 16;
+        assert!(decode(&data).unwrap_err().contains("16 bit"));
+        let data = png(2, 1, 3, &[0, 0, 5], &[(b"PLTE", &[1, 2, 3])]);
+        assert!(decode(&data).unwrap_err().contains("palette index"));
+    }
 }
