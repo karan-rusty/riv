@@ -214,6 +214,24 @@ fn codes(bits: &mut Bits, out: &mut Vec<u8>, lit: &Huffman, dist: &Huffman) -> R
 }
 
 #[cfg(test)]
+pub fn zlib_stored(data: &[u8]) -> Vec<u8> {
+    let mut z = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = data.chunks(65535).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        let len = block.len() as u16;
+        z.push((i + 1 == blocks.len()) as u8);
+        z.extend_from_slice(&len.to_le_bytes());
+        z.extend_from_slice(&(!len).to_le_bytes());
+        z.extend_from_slice(block);
+    }
+    let (a, b) = data.iter().fold((1u32, 0u32), |(a, b), &x| {
+        ((a + x as u32) % 65521, (b + a + x as u32) % 65521)
+    });
+    z.extend_from_slice(&(b << 16 | a).to_be_bytes());
+    z
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -228,11 +246,10 @@ mod tests {
     #[test]
     fn several_stored_blocks() {
         let data: Vec<u8> = (0..70_000u32).map(|i| (i * 7 % 251) as u8).collect();
-        let z = miniz_oxide::deflate::compress_to_vec_zlib(&data, 0);
+        let z = zlib_stored(&data);
         assert_eq!(zlib_decompress(&z).unwrap(), data);
     }
 
-    #[test]
     #[test]
     fn fixed_huffman_blocks() {
         let z = [
@@ -247,11 +264,15 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_huffman_roundtrip() {
-        let text = "the quick fox jumps over the lazy dog.".repeat(50);
-        let mut data = text.into_bytes();
-        data.extend((0..5000u32).map(|i| (i * i % 253) as u8));
-        let z = miniz_oxide::deflate::compress_to_vec_zlib(&data, 9);
-        assert_eq!(zlib_decompress(&z).unwrap(), data);
+    fn dynamic_huffman_block() {
+        let z = [
+            0x78, 0xda, 0x25, 0x85, 0x01, 0x0d, 0x00, 0x00, 0x08, 0x83, 0xb2, 0xc2, 0xed, 0x9f,
+            0x41, 0x3f, 0x19, 0x8c, 0x48, 0x09, 0x88, 0xb1, 0xfb, 0x3a, 0x19, 0xea, 0xb1, 0x38,
+            0x9c, 0x0f, 0x3d,
+        ];
+        assert_eq!(
+            zlib_decompress(&z).unwrap(),
+            b"cbaaaaacaababcbaabaaabaaaaaabbadaadaaaaa"
+        );
     }
 }

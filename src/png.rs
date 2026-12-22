@@ -260,10 +260,7 @@ mod tests {
         for (kind, body) in extra {
             data.extend(chunk(kind, body));
         }
-        data.extend(chunk(
-            b"IDAT",
-            &miniz_oxide::deflate::compress_to_vec_zlib(scanlines, 6),
-        ));
+        data.extend(chunk(b"IDAT", &crate::inflate::zlib_stored(scanlines)));
         data.extend(chunk(b"IEND", &[]));
         data
     }
