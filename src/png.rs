@@ -1,4 +1,5 @@
 use crate::bitmap::Bitmap;
+use crate::inflate;
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 
@@ -162,8 +163,8 @@ pub fn decode(data: &[u8]) -> Result<Bitmap, String> {
     for (_, body) in chunks.iter().filter(|c| c.0 == b"IDAT") {
         idat.extend_from_slice(body);
     }
-    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&idat)
-        .map_err(|e| format!("png data doesn't inflate: {:?}", e.status))?;
+    let raw =
+        inflate::zlib_decompress(&idat).map_err(|e| format!("png data doesn't inflate: {e}"))?;
     let (w, hgt) = (h.width as usize, h.height as usize);
     let px = unfilter(&raw, w, hgt, channels)?;
     let rgba: Vec<u8> = match h.color_type {

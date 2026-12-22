@@ -52,7 +52,9 @@ pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
         let last = bits.get(1)?;
         match bits.get(2)? {
             0 => stored(&mut bits, &mut out)?,
-            t => return Err(format!("defalte block type {t} not done yet")),
+            1 => fixed(&mut bits, &mut out)?,
+            2 => dynamic(&mut bits, &mut out)?,
+            _ => return Err("bad deflate block type 3".into()),
         }
         if last == 1 {
             return Ok(out);
@@ -115,12 +117,107 @@ impl Huffman {
     }
 }
 
+fn fixed(bits: &mut Bits, out: &mut Vec<u8>) -> Result<(), String> {
+    let mut lengths = [8u8; 288];
+    lengths[144..256].fill(9);
+    lengths[256..280].fill(7);
+    codes(bits, out, &Huffman::new(&lengths), &Huffman::new(&[5; 30]))
+}
+
+const CL_ORDER: [usize; 19] = [
+    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+];
+
+fn dynamic(bits: &mut Bits, out: &mut Vec<u8>) -> Result<(), String> {
+    let nlit = bits.get(5)? as usize + 257;
+    let ndist = bits.get(5)? as usize + 1;
+    let ncl = bits.get(4)? as usize + 4;
+    let mut cl = [0u8; 19];
+    for &i in &CL_ORDER[..ncl] {
+        cl[i] = bits.get(3)? as u8;
+    }
+    let cl_code = Huffman::new(&cl);
+    let mut lengths = Vec::with_capacity(nlit + ndist);
+    while lengths.len() < nlit + ndist {
+        let (value, repeat) = match cl_code.decode(bits)? {
+            sym @ 0..=15 => (sym as u8, 1),
+            16 => (
+                *lengths
+                    .last()
+                    .ok_or("length repeat with nothing before it")?,
+                3 + bits.get(2)?,
+            ),
+            17 => (0, 3 + bits.get(3)?),
+            18 => (0, 11 + bits.get(7)?),
+            s => return Err(format!("bad code length symbol {s}")),
+        };
+        lengths.extend(std::iter::repeat_n(value, repeat as usize));
+    }
+    if lengths.len() > nlit + ndist {
+        return Err("code lengths run past the end".into());
+    }
+    codes(
+        bits,
+        out,
+        &Huffman::new(&lengths[..nlit]),
+        &Huffman::new(&lengths[nlit..]),
+    )
+}
+
+const LEN_BASE: [u16; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258,
+];
+
+const LEN_EXTRA: [u8; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+
+const DIST_BASE: [u16; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+
+const DIST_EXTRA: [u8; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
+];
+
+fn codes(bits: &mut Bits, out: &mut Vec<u8>, lit: &Huffman, dist: &Huffman) -> Result<(), String> {
+    loop {
+        let sym = lit.decode(bits)? as usize;
+        if sym < 256 {
+            out.push(sym as u8);
+            continue;
+        }
+        if sym == 256 {
+            return Ok(());
+        }
+        let i = sym - 257;
+        if i >= LEN_BASE.len() {
+            return Err(format!("bad length symbol {sym}"));
+        }
+        let len = LEN_BASE[i] as usize + bits.get(LEN_EXTRA[i] as u32)? as usize;
+        let d = dist.decode(bits)? as usize;
+        if d >= DIST_BASE.len() {
+            return Err(format!("bad distance symbol {d}"));
+        }
+        let distance = DIST_BASE[d] as usize + bits.get(DIST_EXTRA[d] as u32)? as usize;
+        if distance > out.len() {
+            return Err("back reference before the start of the data".into());
+        }
+        let start = out.len() - distance;
+        for k in 0..len {
+            out.push(out[start + k]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn stored_block_by_hand() {
-        // zlib header 78 01, last + stored, len 3, !len, "abc", adler32
         let z = [
             0x78, 0x01, 0x01, 3, 0, 0xfc, 0xff, b'a', b'b', b'c', 0x02, 0x4d, 0x01, 0x27,
         ];
@@ -130,9 +227,31 @@ mod tests {
     }
     #[test]
     fn several_stored_blocks() {
-        // level 0 = stored only, 70k bytes needs 2 blocks (max 65535 each)
         let data: Vec<u8> = (0..70_000u32).map(|i| (i * 7 % 251) as u8).collect();
         let z = miniz_oxide::deflate::compress_to_vec_zlib(&data, 0);
+        assert_eq!(zlib_decompress(&z).unwrap(), data);
+    }
+
+    #[test]
+    #[test]
+    fn fixed_huffman_blocks() {
+        let z = [
+            0x78, 0xda, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0x40, 0x27, 0x15, 0x01, 0x70,
+            0xd5, 0x08, 0xd2,
+        ];
+        assert_eq!(zlib_decompress(&z).unwrap(), b"hello hello hello hello!");
+        let z = [
+            0x78, 0xda, 0x4b, 0x4c, 0x24, 0x0e, 0x00, 0x00, 0x36, 0xeb, 0x0f, 0x29,
+        ];
+        assert_eq!(zlib_decompress(&z).unwrap(), [b'a'; 40]);
+    }
+
+    #[test]
+    fn dynamic_huffman_roundtrip() {
+        let text = "the quick fox jumps over the lazy dog.".repeat(50);
+        let mut data = text.into_bytes();
+        data.extend((0..5000u32).map(|i| (i * i % 253) as u8));
+        let z = miniz_oxide::deflate::compress_to_vec_zlib(&data, 9);
         assert_eq!(zlib_decompress(&z).unwrap(), data);
     }
 }
