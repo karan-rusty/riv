@@ -76,3 +76,25 @@ fn stored(bits: &mut Bits, out: &mut Vec<u8>) -> Result<(), String> {
     bits.pos = p + 4 + len as usize;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stored_block_by_hand() {
+        // zlib header 78 01, last + stored, len 3, !len, "abc", adler32
+        let z = [
+            0x78, 0x01, 0x01, 3, 0, 0xfc, 0xff, b'a', b'b', b'c', 0x02, 0x4d, 0x01, 0x27,
+        ];
+        assert_eq!(zlib_decompress(&z).unwrap(), b"abc");
+        assert!(zlib_decompress(&z[..9]).is_err());
+        assert!(zlib_decompress(&[0x78, 0x02]).is_err());
+    }
+    #[test]
+    fn several_stored_blocks() {
+        // level 0 = stored only, 70k bytes needs 2 blocks (max 65535 each)
+        let data: Vec<u8> = (0..70_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let z = miniz_oxide::deflate::compress_to_vec_zlib(&data, 0);
+        assert_eq!(zlib_decompress(&z).unwrap(), data);
+    }
+}
