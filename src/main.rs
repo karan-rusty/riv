@@ -4,6 +4,7 @@ use std::rc::Rc;
 mod bitmap;
 mod bmp;
 mod inflate;
+mod jpeg;
 mod png;
 mod ppm;
 

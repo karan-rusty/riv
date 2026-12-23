@@ -28,7 +28,26 @@ impl<'a> Bits<'a> {
         Ok(v)
     }
 
+    fn peek(&mut self, n: u32) -> u32 {
+        while self.count < n && self.pos < self.data.len() {
+            self.buf |= (self.data[self.pos] as u32) << self.count;
+            self.pos += 1;
+            self.count += 8;
+        }
+        self.buf & ((1u32 << n) - 1)
+    }
+
+    fn consume(&mut self, n: u32) -> Result<(), String> {
+        if self.count < n {
+            return Err("deflate data ends early".into());
+        }
+        self.buf >>= n;
+        self.count -= n;
+        Ok(())
+    }
+
     fn skip_to_byte(&mut self) {
+        self.pos -= (self.count / 8) as usize;
         self.buf = 0;
         self.count = 0;
     }
@@ -82,7 +101,10 @@ fn stored(bits: &mut Bits, out: &mut Vec<u8>) -> Result<(), String> {
 struct Huffman {
     counts: [u16; 16],
     symbols: Vec<u16>,
+    fast: Vec<u16>,
 }
+
+const FAST_BITS: u32 = 9;
 
 impl Huffman {
     fn new(lengths: &[u8]) -> Huffman {
@@ -98,10 +120,35 @@ impl Huffman {
             symbols[offsets[l as usize] as usize] = sym as u16;
             offsets[l as usize] += 1;
         }
-        Huffman { counts, symbols }
+        let mut fast = vec![0u16; 1 << FAST_BITS];
+        let mut next = [0u32; 16];
+        for len in 1..16 {
+            next[len] = (next[len - 1] + counts[len - 1] as u32) << 1;
+        }
+        for (sym, &l) in lengths.iter().enumerate().filter(|(_, l)| **l != 0) {
+            let code = next[l as usize];
+            next[l as usize] += 1;
+            if l as u32 <= FAST_BITS {
+                let mut i = code.reverse_bits() >> (32 - l as u32);
+                while i < 1 << FAST_BITS {
+                    fast[i as usize] = (sym as u16) << 4 | l as u16;
+                    i += 1 << l;
+                }
+            }
+        }
+        Huffman {
+            counts,
+            symbols,
+            fast,
+        }
     }
 
     fn decode(&self, bits: &mut Bits) -> Result<u16, String> {
+        let entry = self.fast[bits.peek(FAST_BITS) as usize];
+        if entry != 0 {
+            bits.consume((entry & 15) as u32)?;
+            return Ok(entry >> 4);
+        }
         let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
         for len in 1..16 {
             code |= bits.get(1)? as i32;
@@ -274,5 +321,14 @@ mod tests {
             zlib_decompress(&z).unwrap(),
             b"cbaaaaacaababcbaabaaabaaaaaabbadaadaaaaa"
         );
+    }
+
+    #[test]
+    fn skip_to_byte_gives_back_peeked_bytes() {
+        let mut bits = Bits::new(&[0xff, 0x12, 0x34]);
+        bits.peek(9);
+        bits.consume(3).unwrap();
+        bits.skip_to_byte();
+        assert_eq!(bits.pos, 1);
     }
 }
