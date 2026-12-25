@@ -1,3 +1,5 @@
+use crate::bitmap::Bitmap;
+
 pub struct Component {
     pub id: u8,
     pub h: usize,
@@ -181,6 +183,15 @@ impl<'a> Bits<'a> {
         Ok(v)
     }
 
+    pub fn restart(&mut self) -> Result<(), String> {
+        self.left = 0;
+        match self.data.get(self.pos..self.pos + 2) {
+            Some([0xff, 0xd0..=0xd7]) => self.pos += 2,
+            _ => return Err("expected a jpeg restart markter".into()),
+        }
+        Ok(())
+    }
+
     pub fn decode(&mut self, t: &Huffman) -> Result<u8, String> {
         let mut code = 0;
         for len in 1..=16 {
@@ -261,4 +272,105 @@ pub fn idct(coef: &[i32; 64]) -> [u8; 64] {
         }
     }
     out
+}
+
+pub fn decode(data: &[u8]) -> Result<Bitmap, String> {
+    let (segs, scan_start) = segments(data)?;
+    let mut quant = [[0u16; 64]; 4];
+    let (mut dc, mut ac) = (<[Huffman; 4]>::default(), <[Huffman; 4]>::default());
+    let (mut frm, mut sos, mut restart) = (None, &[][..], 0);
+    for &(marker, body) in &segs {
+        match marker {
+            0xdb => quant_tables(body, &mut quant)?,
+            0xc4 => huffman_tables(body, &mut dc, &mut ac)?,
+            0xc0 | 0xc1 => frm = Some(frame(body)?),
+            0xc2 => return Err("progressive jpeg not supported".into()),
+            0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => {
+                return Err("unsupported kind of jpeg".into());
+            }
+            0xda => sos = body,
+            0xdd if body.len() >= 2 => restart = be16(body),
+            _ => {}
+        }
+    }
+    let f = frm.ok_or("jpeg has no frame header")?;
+    let n = f.components.len();
+    if sos.first() != Some(&(n as u8)) || sos.len() < 1 + n * 2 {
+        return Err("jpegs with more than one scan aren't supported".into());
+    }
+    let mut tables = vec![(0, 0); n];
+    for s in sos[1..1 + n * 2].chunks(2) {
+        let ci = f
+            .components
+            .iter()
+            .position(|c| c.id == s[0])
+            .ok_or("jpeg scan names as unknown compoenent")?;
+        tables[ci] = ((s[1] >> 4).min(3) as usize, (s[1] & 15).min(3) as usize);
+    }
+    let hmax = f.components.iter().map(|c| c.h).max().unwrap_or(1);
+    let vmax = f.components.iter().map(|c| c.v).max().unwrap_or(1);
+    let (mcus_x, mcus_y) = (f.width.div_ceil(8 * hmax), f.height.div_ceil(8 * vmax));
+    let mut planes: Vec<(Vec<u8>, usize)> = f
+        .components
+        .iter()
+        .map(|c| (vec![0; mcus_x * c.h * 8], mcus_x * c.h * 8))
+        .collect();
+    let mut bits = Bits::new(&data[scan_start..]);
+    let mut preds = vec![0i32; n];
+    for my in 0..mcus_y {
+        for mx in 0..mcus_x {
+            let mcu = my * mcus_x + mx;
+            if restart > 0 && mcu > 0 && mcu % restart == 0 {
+                bits.restart()?;
+                preds.fill(0);
+            }
+            for (ci, c) in f.components.iter().enumerate() {
+                for by in 0..c.v {
+                    for bx in 0..c.h {
+                        let coef = block(
+                            &mut bits,
+                            &dc[tables[ci].0],
+                            &ac[tables[ci].1],
+                            &quant[c.quant],
+                            &mut preds[ci],
+                        )?;
+                        let px = idct(&coef);
+                        let (plane, pw) = &mut planes[ci];
+                        let (x0, y0) = ((mx * c.h + bx) * 8, (my * c.v + by) * 8);
+                        for y in 0..8 {
+                            plane[(y0 + y) * *pw + x0..][..8]
+                                .copy_from_slice(&px[y * 8..y + 8 + 8]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut rgba = Vec::with_capacity(f.width * f.height * 4);
+    for y in 0..f.height {
+        for x in 0..f.width {
+            let s = |ci: usize| {
+                let (c, (plane, pw)) = (&f.components[ci], &planes[ci]);
+                plane[(y * c.v / vmax) * pw + x * c.h / hmax] as f32
+            };
+            let (luma, cb, cr) = if n == 1 {
+                (s(0), 0.0, 0.0)
+            } else {
+                (s(0), s(1) - 128.0, s(2) - 128.0)
+            };
+            let rgb = [
+                luma + 1.402 * cr,
+                luma - 0.344136 * cb - 0.714136 * cr,
+                luma + 1.772 * cb,
+            ];
+            rgba.extend(rgb.map(|v| v.round().clamp(0.0, 255.0) as u8));
+            rgba.push(255);
+        }
+    }
+    Ok(Bitmap {
+        width: f.width as u32,
+        height: f.height as u32,
+        rgba,
+    })
 }

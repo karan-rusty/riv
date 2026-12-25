@@ -363,18 +363,14 @@ fn load(path: &str) -> Loaded {
 
 fn decode(path: &str) -> Result<(image::RgbaImage, &'static str), String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    match data.get(..2) {
-        Some(b"BM") => return Ok((bmp::decode(&data)?.into_rgba_image(), "BMP")),
-        Some(b"P3") | Some(b"P6") => return Ok((ppm::decode(&data)?.into_rgba_image(), "PPM")),
-        Some(b"\x89P") => return Ok((png::decode(&data)?.into_rgba_image(), "PNG")),
-        _ => {}
-    }
-    if !matches!(image::guess_format(&data), Ok(image::ImageFormat::Jpeg)) {
-        return Err("not an image format i know".into());
-    }
-    let (fmt, name) = (image::ImageFormat::Jpeg, "JPEG");
-    let img = image::load_from_memory_with_format(&data, fmt).map_err(|e| e.to_string())?;
-    Ok((img.to_rgba8(), name))
+    let (bitmap, format) = match data.get(..2) {
+        Some(b"BM") => (bmp::decode(&data)?, "BMP"),
+        Some(b"P3") | Some(b"P6") => (ppm::decode(&data)?, "PPM"),
+        Some(b"\x89P") => (png::decode(&data)?, "PNG"),
+        Some([0xff, 0xd8]) => (jpeg::decode(&data)?, "JPEG"),
+        _ => return Err("not an image format i know".into()),
+    };
+    Ok((bitmap.into_rgba_image(), format))
 }
 
 fn downscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
