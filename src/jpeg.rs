@@ -271,15 +271,21 @@ static COS: std::sync::LazyLock<[[f32; 8]; 8]> = std::sync::LazyLock::new(|| {
 pub fn idct(coef: &[i32; 64]) -> [u8; 64] {
     let cos = &*COS;
     let mut rows = [0.0f32; 64];
+    let mut used = 0;
     for v in 0..8 {
+        let r = &coef[v * 8..v * 8 + 8];
+        if r.iter().all(|&c| c == 0) {
+            continue;
+        }
+        used = v + 1;
         for x in 0..8 {
-            rows[v * 8 + x] = (0..8).map(|u| coef[v * 8 + u] as f32 * cos[x][u]).sum();
+            rows[v * 8 + x] = (0..8).map(|u| r[u] as f32 * cos[x][u]).sum();
         }
     }
     let mut out = [0u8; 64];
     for y in 0..8 {
         for x in 0..8 {
-            let sum: f32 = (0..8).map(|v| rows[v * 8 + x] * cos[y][v]).sum();
+            let sum: f32 = (0..used).map(|v| rows[v * 8 + x] * cos[y][v]).sum();
             out[y * 8 + x] = (sum / 4.0 + 128.0).round().clamp(0.0, 255.0) as u8;
         }
     }
@@ -359,25 +365,35 @@ pub fn decode(data: &[u8]) -> Result<Bitmap, String> {
         }
     }
 
-    let mut rgba = Vec::with_capacity(f.width * f.height * 4);
-    for y in 0..f.height {
-        for x in 0..f.width {
-            let s = |ci: usize| {
-                let (c, (plane, pw)) = (&f.components[ci], &planes[ci]);
-                plane[(y * c.v / vmax) * pw + x * c.h / hmax] as f32
-            };
-            let (luma, cb, cr) = if n == 1 {
-                (s(0), 0.0, 0.0)
-            } else {
-                (s(0), s(1) - 128.0, s(2) - 128.0)
-            };
-            let rgb = [
-                luma + 1.402 * cr,
-                luma - 0.344136 * cb - 0.714136 * cr,
-                luma + 1.772 * cb,
-            ];
-            rgba.extend(rgb.map(|v| v.round().clamp(0.0, 255.0) as u8));
-            rgba.push(255);
+    let cols: Vec<Vec<usize>> = f
+        .components
+        .iter()
+        .map(|c| (0..f.width).map(|x| x * c.h / hmax).collect())
+        .collect();
+    let mut rgba = vec![255u8; f.width * f.height * 4];
+    for (y, out) in rgba.chunks_exact_mut(f.width * 4).enumerate() {
+        let row = |ci: usize| {
+            let (plane, pw) = &planes[ci];
+            &plane[y * f.components[ci].v / vmax * pw..]
+        };
+        let luma = row(0);
+        if n == 1 {
+            for (x, px) in out.chunks_exact_mut(4).enumerate() {
+                px[..3].fill(luma[x]);
+            }
+            continue;
+        }
+        let (cb_row, cr_row) = (row(1), row(2));
+        for (x, px) in out.chunks_exact_mut(4).enumerate() {
+            let l = (luma[x] as i32) << 16;
+            let (cb, cr) = (
+                cb_row[cols[1][x]] as i32 - 128,
+                cr_row[cols[2][x]] as i32 - 128,
+            );
+            let clamp = |v: i32| ((v + 32768) >> 16).clamp(0, 255) as u8;
+            px[0] = clamp(l + 91881 * cr);
+            px[1] = clamp(l - 22554 * cb - 46802 * cr);
+            px[2] = clamp(l + 116130 * cb);
         }
     }
     Ok(Bitmap {
@@ -385,4 +401,37 @@ pub fn decode(data: &[u8]) -> Result<Bitmap, String> {
         height: f.height as u32,
         rgba,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seg(marker: u8, body: &[u8]) -> Vec<u8> {
+        let mut s = vec![0xff, marker];
+        s.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
+        s.extend_from_slice(body);
+        s
+    }
+
+    fn tiny_gray(w: u8, extra: &[u8], scan: &[u8]) -> Vec<u8> {
+        let mut d = vec![0xff, 0xd8];
+        d.extend(seg(0xdb, &[[0u8].as_slice(), &[8, 64]].concat()));
+        d.extend(seg(0xc0, &[8, 0, 8, 0, w, 1, 1, 0x11, 0]));
+        let one_code = |class_id: u8, sym: u8| [&[class_id, 1][..], &[0; 15], &[sym]].concat();
+        d.extend(seg(0xc4, &[one_code(0x00, 3), one_code(0x10, 0)].concat()));
+        d.extend_from_slice(extra);
+        d.extend(seg(0xda, &[1, 1, 0x00, 0, 63, 0]));
+        d.extend_from_slice(scan);
+        d.extend_from_slice(&[0xff, 0xd9]);
+        d
+    }
+
+    #[test]
+    fn extend_sign() {
+        assert_eq!(
+            (extend(5, 3), extend(2, 3), extend(0, 1), extend(0, 0)),
+            (5, -5, -1, 0)
+        );
+    }
 }
