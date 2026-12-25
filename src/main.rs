@@ -8,6 +8,7 @@ mod jpeg;
 mod png;
 mod ppm;
 
+use bitmap::Bitmap;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -20,7 +21,7 @@ struct App {
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     cur: Loaded,
-    scaled: Option<image::RgbaImage>,
+    scaled: Option<Bitmap>,
     files: Vec<String>,
     index: usize,
     font: fontdue::Font,
@@ -78,19 +79,19 @@ impl ApplicationHandler for App {
                     (true, false) => BAR_H,
                 };
                 let area_h = size.height.saturating_sub(bar_h);
-                let (iw, ih) = self.cur.img.dimensions();
+                let (iw, ih) = (self.cur.img.width, self.cur.img.height);
                 let scale = (size.width as f32 / iw as f32).min(area_h as f32 / ih as f32);
                 let dw = (iw as f32 * scale) as u32;
                 let dh = (ih as f32 * scale) as u32;
                 let (ox, oy) = ((size.width - dw) / 2, (area_h - dh) / 2);
-                if self.scaled.as_ref().map(|s| s.dimensions()) != Some((dw, dh)) {
+                if self.scaled.as_ref().map(|s| (s.width, s.height)) != Some((dw, dh)) {
                     self.scaled = Some(if scale < 1.0 {
                         downscale(&self.cur.img, dw, dh)
                     } else {
                         upscale(&self.cur.img, dw, dh)
                     });
                 }
-                let raw = self.scaled.as_ref().unwrap().as_raw();
+                let raw = &self.scaled.as_ref().unwrap().rgba;
                 for y in 0..dh {
                     let row = &raw[(y * dw * 4) as usize..];
                     let out = ((oy + y) * size.width + ox) as usize;
@@ -198,9 +199,9 @@ fn dump(path: &str, out: &str) {
         std::process::exit(1);
     }
     let img = cur.img;
-    let mut data = format!("P6\n{} {}\n255\n", img.width(), img.height()).into_bytes();
-    for px in img.pixels() {
-        data.extend_from_slice(&px.0[..3]);
+    let mut data = format!("P6\n{} {}\n255\n", img.width, img.height).into_bytes();
+    for px in img.rgba.chunks(4) {
+        data.extend_from_slice(&px[..3]);
     }
     std::fs::write(out, data).unwrap();
 }
@@ -273,7 +274,7 @@ fn describe(path: &str, cur: &Loaded) -> String {
     } else {
         format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
     };
-    let (w, h) = cur.img.dimensions();
+    let (w, h) = (cur.img.width, cur.img.height);
     format!("{} · {} · {}×{} · {}", name, cur.format, w, h, size,)
 }
 
@@ -331,7 +332,7 @@ fn list_files(args: &[String]) -> Vec<String> {
 }
 
 struct Loaded {
-    img: image::RgbaImage,
+    img: Bitmap,
     format: &'static str,
     error: Option<String>,
 }
@@ -343,8 +344,8 @@ fn load(path: &str) -> Loaded {
             eprintln!(
                 "loaded {} ({}x{}) in {:?}",
                 path,
-                img.width(),
-                img.height(),
+                img.width,
+                img.height,
                 t.elapsed()
             );
             Loaded {
@@ -354,14 +355,14 @@ fn load(path: &str) -> Loaded {
             }
         }
         Err(e) => Loaded {
-            img: image::RgbaImage::new(0, 0),
+            img: Bitmap::new(0, 0),
             format: "",
             error: Some(e),
         },
     }
 }
 
-fn decode(path: &str) -> Result<(image::RgbaImage, &'static str), String> {
+fn decode(path: &str) -> Result<(Bitmap, &'static str), String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     let (bitmap, format) = match data.get(..2) {
         Some(b"BM") => (bmp::decode(&data)?, "BMP"),
@@ -370,13 +371,13 @@ fn decode(path: &str) -> Result<(image::RgbaImage, &'static str), String> {
         Some([0xff, 0xd8]) => (jpeg::decode(&data)?, "JPEG"),
         _ => return Err("not an image format i know".into()),
     };
-    Ok((bitmap.into_rgba_image(), format))
+    Ok((bitmap, format))
 }
 
-fn downscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
-    let (iw, ih) = (img.width() as usize, img.height() as usize);
+fn downscale(img: &Bitmap, dw: u32, dh: u32) -> Bitmap {
+    let (iw, ih) = (img.width as usize, img.height as usize);
     let (dw, dh) = (dw as usize, dh as usize);
-    let mut out = image::RgbaImage::new(dw as u32, dh as u32);
+    let mut out = Bitmap::new(dw as u32, dh as u32);
     for y in 0..dh {
         let y0 = y * ih / dh;
         let y1 = ((y + 1) * ih / dh).max(y0 + 1);
@@ -386,7 +387,7 @@ fn downscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
             let mut sum = [0u32; 4];
             for sy in y0..y1 {
                 for sx in x0..x1 {
-                    let p = img.get_pixel(sx as u32, sy as u32);
+                    let p = img.pixel(sx as u32, sy as u32);
                     for c in 0..4 {
                         sum[c] += p[c] as u32;
                     }
@@ -394,18 +395,18 @@ fn downscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
             }
             let n = ((y1 - y0) * (x1 - x0)) as u32;
             let px = [sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n].map(|v| v as u8);
-            out.put_pixel(x as u32, y as u32, image::Rgba(px));
+            out.set_pixel(x as u32, y as u32, px);
         }
     }
     out
 }
 
-fn upscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
-    let (iw, ih) = (img.width(), img.height());
+fn upscale(img: &Bitmap, dw: u32, dh: u32) -> Bitmap {
+    let (iw, ih) = (img.width, img.height);
     if dw >= iw * 4 {
         return nearest(img, dw, dh);
     }
-    let mut out = image::RgbaImage::new(dw, dh);
+    let mut out = Bitmap::new(dw, dh);
     for y in 0..dh {
         let fy = ((y as f32 + 0.5) * ih as f32 / dh as f32 - 0.5).max(0.0);
         let (y0, ty) = ((fy as u32).min(ih - 1), fy.fract());
@@ -414,23 +415,23 @@ fn upscale(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
             let fx = ((x as f32 + 0.5) * iw as f32 / dw as f32 - 0.5).max(0.0);
             let (x0, tx) = ((fx as u32).min(iw - 1), fx.fract());
             let x1 = (x0 + 1).min(iw - 1);
-            let (a, b) = (img.get_pixel(x0, y0), img.get_pixel(x1, y0));
-            let (c, d) = (img.get_pixel(x0, y1), img.get_pixel(x1, y1));
+            let (a, b) = (img.pixel(x0, y0), img.pixel(x1, y0));
+            let (c, d) = (img.pixel(x0, y1), img.pixel(x1, y1));
             let mut px = [0u8; 4];
             for i in 0..4 {
                 let top = a[i] as f32 * (1.0 - tx) + b[i] as f32 * tx;
                 let bot = c[i] as f32 * (1.0 - tx) + d[i] as f32 * tx;
                 px[i] = (top * (1.0 - ty) + bot * ty).round() as u8;
             }
-            out.put_pixel(x, y, image::Rgba(px));
+            out.set_pixel(x, y, px);
         }
     }
     out
 }
 
-fn nearest(img: &image::RgbaImage, dw: u32, dh: u32) -> image::RgbaImage {
-    let (iw, ih) = (img.width(), img.height());
-    image::RgbaImage::from_fn(dw, dh, |x, y| *img.get_pixel(x * iw / dw, y * ih / dh))
+fn nearest(img: &Bitmap, dw: u32, dh: u32) -> Bitmap {
+    let (iw, ih) = (img.width, img.height);
+    Bitmap::from_fn(dw, dh, |x, y| img.pixel(x * iw / dw, y * ih / dh))
 }
 
 #[cfg(test)]
@@ -447,21 +448,19 @@ mod tests {
 
     #[test]
     fn box_filter_averages() {
-        let img = image::RgbaImage::from_fn(2, 2, |x, y| {
+        let img = Bitmap::from_fn(2, 2, |x, y| {
             let v = if (x + y) % 2 == 0 { 0 } else { 255 };
-            image::Rgba([v, v, v, 255])
+            [v, v, v, 255]
         });
-        assert_eq!(
-            downscale(&img, 1, 1).get_pixel(0, 0).0,
-            [127, 127, 127, 255]
-        );
+        assert_eq!(downscale(&img, 1, 1).pixel(0, 0), [127, 127, 127, 255]);
     }
 
     #[test]
     fn big_zoom_is_nearest() {
-        let img = image::RgbaImage::from_fn(2, 1, |x, _| image::Rgba([x as u8 * 200, 0, 0, 255]));
+        let img = Bitmap::from_fn(2, 1, |x, _| [x as u8 * 200, 0, 0, 255]);
         let big = upscale(&img, 8, 4);
-        assert_eq!(big.get_pixel(3, 0)[0], 0);
-        assert_eq!(big.get_pixel(4, 0)[0], 200);
+        assert_eq!(big.pixel(3, 0)[0], 0);
+        assert_eq!(big.pixel(3, 0)[0], 0);
+        assert_eq!(big.pixel(4, 0)[0], 200);
     }
 }
