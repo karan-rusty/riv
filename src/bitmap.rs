@@ -42,9 +42,4 @@ impl Bitmap {
         let i = (y as usize * self.width as usize + x as usize) * 4;
         self.rgba[i..i + 4].copy_from_slice(&px);
     }
-
-    pub fn into_rgba_image(self) -> image::RgbaImage {
-        image::RgbaImage::from_raw(self.width, self.height, self.rgba)
-            .expect("rgba buffer size matches width * height * 4")
-    }
 }
