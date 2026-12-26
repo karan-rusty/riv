@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 mod bitmap;
 mod bmp;
+mod font_data;
 mod inflate;
 mod jpeg;
 mod png;
