@@ -26,7 +26,6 @@ struct App {
     scaled: Option<Bitmap>,
     files: Vec<String>,
     index: usize,
-    font: fontdue::Font,
     show_bar: bool,
 }
 
@@ -116,31 +115,27 @@ impl ApplicationHandler for App {
                 }
                 if self.show_bar {
                     let pos = format!("{}/{}", self.index + 1, self.files.len());
-                    let pos_w = text_width(&self.font, &pos);
-                    let room = size.width as f32 - pos_w - 32.0;
                     let desc = describe(&self.files[self.index], &self.cur);
                     let (w, h) = (size.width, size.height);
-                    draw_text(
+                    let room = w as i32 - font::width(&pos) - 32;
+                    font::draw(&mut buffer, w, h, 8, h as i32 - 22, &font::fit(&desc, room));
+                    font::draw(
                         &mut buffer,
                         w,
                         h,
-                        &self.font,
-                        8,
-                        h as i32 - 9,
-                        &fit_text(&self.font, &desc, room),
-                    );
-                    draw_text(
-                        &mut buffer,
-                        w,
-                        h,
-                        &self.font,
-                        (w as f32 - pos_w) as i32 - 8,
-                        h as i32 - 9,
+                        w as i32 - font::width(&pos) - 8,
+                        h as i32 - 22,
                         &pos,
                     );
                     if let Some(c) = caption {
-                        let c = fit_text(&self.font, &c, w as f32 - 16.0);
-                        draw_text(&mut buffer, w, h, &self.font, 8, h as i32 - 29, &c);
+                        font::draw(
+                            &mut buffer,
+                            w,
+                            h,
+                            8,
+                            h as i32 - 42,
+                            &font::fit(&c, w as i32 - 16),
+                        );
                     }
                 }
                 buffer.present().unwrap();
@@ -188,7 +183,6 @@ fn main() {
         scaled: None,
         files,
         index: 0,
-        font,
         show_bar: true,
     };
     event_loop.run_app(&mut app).unwrap();
@@ -206,29 +200,6 @@ fn dump(path: &str, out: &str) {
         data.extend_from_slice(&px[..3]);
     }
     std::fs::write(out, data).unwrap();
-}
-
-fn draw_text(buf: &mut [u32], w: u32, h: u32, font: &fontdue::Font, x: i32, y: i32, text: &str) {
-    let mut pen = x as f32;
-    for ch in text.chars() {
-        let (m, cov) = font.rasterize(ch, 16.0);
-        let gx = pen as i32 + m.xmin;
-        let gy = y - m.height as i32 - m.ymin;
-        for row in 0..m.height {
-            for col in 0..m.width {
-                let (px, py) = (gx + col as i32, gy + row as i32);
-                if px < 0 || py < 0 || px >= w as i32 || py >= h as i32 {
-                    continue;
-                }
-                let a = cov[row * m.width + col] as u32;
-                let i = (py as u32 * w + px as u32) as usize;
-                let old = buf[i];
-                let mix = |s: u32| (((old >> s) & 255) * (255 - a) + 255 * a) / 255;
-                buf[i] = (mix(16) << 16) | (mix(8) << 8) | mix(0);
-            }
-        }
-        pen += m.advance_width;
-    }
 }
 
 fn headless(args: &[String]) {
@@ -278,23 +249,6 @@ fn describe(path: &str, cur: &Loaded) -> String {
     };
     let (w, h) = (cur.img.width, cur.img.height);
     format!("{} · {} · {}×{} · {}", name, cur.format, w, h, size,)
-}
-
-fn text_width(font: &fontdue::Font, text: &str) -> f32 {
-    text.chars()
-        .map(|c| font.metrics(c, 16.0).advance_width)
-        .sum()
-}
-
-fn fit_text(font: &fontdue::Font, text: &str, max_w: f32) -> String {
-    if text_width(font, text) <= max_w {
-        return text.to_string();
-    }
-    let mut s = text.to_string();
-    while !s.is_empty() && text_width(font, &s) + text_width(font, "…") > max_w {
-        s.pop();
-    }
-    s + "…"
 }
 
 fn next(i: usize, len: usize) -> usize {
