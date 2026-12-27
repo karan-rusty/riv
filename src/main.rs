@@ -9,6 +9,7 @@ mod inflate;
 mod jpeg;
 mod png;
 mod ppm;
+mod render;
 mod scale;
 
 use bitmap::Bitmap;
@@ -17,8 +18,6 @@ use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
-
-const BAR_H: u32 = 28;
 
 struct App {
     window: Option<Rc<Window>>,
@@ -70,73 +69,30 @@ impl ApplicationHandler for App {
                 let h = NonZeroU32::new(size.height).unwrap();
                 surface.resize(w, h).unwrap();
                 let mut buffer = surface.buffer_mut().unwrap();
-                for p in buffer.iter_mut() {
-                    *p = 0x00202020;
-                }
-                let caption = caption(&self.files[self.index]);
-                let bar_h = match (self.show_bar, caption.is_some()) {
-                    (false, _) => 0,
-                    (true, true) => BAR_H + 20,
-                    (true, false) => BAR_H,
-                };
-                let area_h = size.height.saturating_sub(bar_h);
-                let (iw, ih) = (self.cur.img.width, self.cur.img.height);
-                let scale = (size.width as f32 / iw as f32).min(area_h as f32 / ih as f32);
-                let dw = (iw as f32 * scale) as u32;
-                let dh = (ih as f32 * scale) as u32;
+                buffer.fill(render::BACKGROUND);
+                let bar = self.show_bar.then(|| render::Bar {
+                    desc: describe(&self.files[self.index], &self.cur),
+                    pos: format!("{}/{}", self.index + 1, self.files.len()),
+                    caption: caption(&self.files[self.index]),
+                });
+                let area_h = size
+                    .height
+                    .saturating_sub(bar.as_ref().map_or(0, |b| b.height()));
+                let img = &self.cur.img;
+                let (dw, dh) = scale::fit(img.width, img.height, size.width, area_h);
                 let (ox, oy) = ((size.width - dw) / 2, (area_h - dh) / 2);
                 if self.scaled.as_ref().map(|s| (s.width, s.height)) != Some((dw, dh)) {
-                    self.scaled = Some(if scale < 1.0 {
-                        scale::downscale(&self.cur.img, dw, dh)
-                    } else {
-                        scale::upscale(&self.cur.img, dw, dh)
-                    });
+                    self.scaled = Some(scale::resize(img, dw, dh));
                 }
-                let raw = &self.scaled.as_ref().unwrap().rgba;
-                for y in 0..dh {
-                    let row = &raw[(y * dw * 4) as usize..];
-                    let out = ((oy + y) * size.width + ox) as usize;
-                    for x in 0..dw as usize {
-                        let px = &row[x * 4..x * 4 + 4];
-                        let (mut r, mut g, mut b) = (px[0] as u32, px[1] as u32, px[2] as u32);
-                        let a = px[3] as u32;
-                        if a != 255 {
-                            let bg = if (x / 8 + y as usize / 8) % 2 == 0 {
-                                0x99
-                            } else {
-                                0x66
-                            };
-                            r = (r * a + bg * (255 - a)) / 255;
-                            g = (g * a + bg * (255 - a)) / 255;
-                            b = (b * a + bg * (255 - a)) / 255;
-                        }
-                        buffer[out + x] = (r << 16) | (g << 8) | b;
-                    }
-                }
-                if self.show_bar {
-                    let pos = format!("{}/{}", self.index + 1, self.files.len());
-                    let desc = describe(&self.files[self.index], &self.cur);
-                    let (w, h) = (size.width, size.height);
-                    let room = w as i32 - font::width(&pos) - 32;
-                    font::draw(&mut buffer, w, h, 8, h as i32 - 22, &font::fit(&desc, room));
-                    font::draw(
-                        &mut buffer,
-                        w,
-                        h,
-                        w as i32 - font::width(&pos) - 8,
-                        h as i32 - 22,
-                        &pos,
-                    );
-                    if let Some(c) = caption {
-                        font::draw(
-                            &mut buffer,
-                            w,
-                            h,
-                            8,
-                            h as i32 - 42,
-                            &font::fit(&c, w as i32 - 16),
-                        );
-                    }
+                render::image(
+                    &mut buffer,
+                    size.width,
+                    self.scaled.as_ref().unwrap(),
+                    ox,
+                    oy,
+                );
+                if let Some(bar) = &bar {
+                    render::bar(&mut buffer, size.width, size.height, bar);
                 }
                 buffer.present().unwrap();
             }

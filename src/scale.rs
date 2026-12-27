@@ -1,5 +1,17 @@
-// the upscale tests
 use crate::bitmap::Bitmap;
+
+pub fn fit(iw: u32, ih: u32, w: u32, h: u32) -> (u32, u32) {
+    let s = (w as f32 / iw as f32).min(h as f32 / ih as f32);
+    ((iw as f32 * s) as u32, (ih as f32 * s) as u32)
+}
+
+pub fn resize(img: &Bitmap, dw: u32, dh: u32) -> Bitmap {
+    if dw < img.width {
+        downscale(img, dw, dh)
+    } else {
+        upscale(img, dw, dh)
+    }
+}
 
 pub fn downscale(img: &Bitmap, dw: u32, dh: u32) -> Bitmap {
     let (iw, ih, dw, dh) = (
@@ -72,6 +84,13 @@ fn nearest(img: &Bitmap, dw: u32, dh: u32) -> Bitmap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fit_keeps_the_aspect_ratio() {
+        assert_eq!(fit(400, 200, 100, 100), (100, 50));
+        assert_eq!(fit(100, 400, 300, 200), (50, 200));
+        assert_eq!(fit(0, 0, 300, 200), (0, 0));
+    }
 
     #[test]
     fn box_filter_averages() {
