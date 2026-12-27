@@ -1,3 +1,4 @@
+// the upscale tests
 use crate::bitmap::Bitmap;
 
 pub fn downscale(img: &Bitmap, dw: u32, dh: u32) -> Bitmap {
@@ -35,6 +36,39 @@ fn span(i: usize, src: usize, n: usize) -> (usize, usize) {
     (start, ((i + 1) * src / n).max(start + 1))
 }
 
+pub fn upscale(img: &Bitmap, dw: u32, dh: u32) -> Bitmap {
+    let (iw, ih) = (img.width, img.height);
+    if dw >= iw * 4 {
+        return nearest(img, dw, dh);
+    }
+    let mut out = Bitmap::new(dw, dh);
+    for y in 0..dh {
+        let fy = ((y as f32 + 0.5) * ih as f32 / dh as f32 - 0.5).max(0.0);
+        let (y0, ty) = ((fy as u32).min(ih - 1), fy.fract());
+        let y1 = (y0 + 1).min(ih - 1);
+        for x in 0..dw {
+            let fx = ((x as f32 + 0.5) * iw as f32 / dw as f32 - 0.5).max(0.0);
+            let (x0, tx) = ((fx as u32).min(iw - 1), fx.fract());
+            let x1 = (x0 + 1).min(iw - 1);
+            let (a, b) = (img.pixel(x0, y0), img.pixel(x1, y0));
+            let (c, d) = (img.pixel(x0, y1), img.pixel(x1, y1));
+            let mut px = [0u8; 4];
+            for i in 0..4 {
+                let top = a[i] as f32 * (1.0 - tx) + b[i] as f32 * tx;
+                let bot = c[i] as f32 * (1.0 - tx) + d[i] as f32 * tx;
+                px[i] = (top * (1.0 - ty) + bot * ty).round() as u8;
+            }
+            out.set_pixel(x, y, px);
+        }
+    }
+    out
+}
+
+fn nearest(img: &Bitmap, dw: u32, dh: u32) -> Bitmap {
+    let (iw, ih) = (img.width, img.height);
+    Bitmap::from_fn(dw, dh, |x, y| img.pixel(x * iw / dw, y * ih / dh))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -46,6 +80,24 @@ mod tests {
             [v, v, v, 255]
         });
         assert_eq!(downscale(&img, 1, 1).pixel(0, 0), [127, 127, 127, 255]);
+    }
+
+    #[test]
+    fn bilinear_keeps_corners_and_blends_middle() {
+        let img = Bitmap::from_fn(2, 1, |x, _| [x as u8 * 200, 0, 0, 255]);
+        let big = upscale(&img, 6, 3);
+        assert_eq!(big.pixel(0, 0)[0], 0);
+        assert_eq!(big.pixel(5, 0)[0], 200);
+        assert!(big.pixel(2, 1)[0] > 0 && big.pixel(2, 1)[0] < 200);
+    }
+
+    #[test]
+    fn big_zoom_is_nearest() {
+        let img = Bitmap::from_fn(2, 1, |x, _| [x as u8 * 200, 0, 0, 255]);
+        let big = upscale(&img, 8, 4);
+        assert_eq!(big.pixel(3, 0)[0], 0);
+        assert_eq!(big.pixel(3, 0)[0], 0);
+        assert_eq!(big.pixel(4, 0)[0], 200);
     }
 
     #[test]
