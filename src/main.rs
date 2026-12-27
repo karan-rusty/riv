@@ -9,6 +9,7 @@ mod inflate;
 mod jpeg;
 mod png;
 mod ppm;
+mod scale;
 
 use bitmap::Bitmap;
 use winit::application::ApplicationHandler;
@@ -63,7 +64,6 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let t = std::time::Instant::now();
                 let size = self.window.as_ref().unwrap().inner_size();
                 let surface = self.surface.as_mut().unwrap();
                 let w = NonZeroU32::new(size.width).unwrap();
@@ -139,12 +139,6 @@ impl ApplicationHandler for App {
                     }
                 }
                 buffer.present().unwrap();
-                eprintln!(
-                    "redraw {}x{} took {:?}",
-                    size.width,
-                    size.height,
-                    t.elapsed()
-                );
             }
             _ => {}
         }
@@ -172,8 +166,9 @@ fn main() {
         return;
     }
     let files = list_files(&args[1..]);
-    let event_loop = EventLoop::new().unwrap();
     let cur = load(&files[0]);
+    exit_if_single_file_broken(&files, &cur);
+    let event_loop = EventLoop::new().unwrap();
     let mut app = App {
         window: None,
         surface: None,
@@ -184,6 +179,13 @@ fn main() {
         show_bar: true,
     };
     event_loop.run_app(&mut app).unwrap();
+}
+
+fn exit_if_single_file_broken(files: &[String], cur: &Loaded) {
+    if let (1, Some(e)) = (files.len(), &cur.error) {
+        eprintln!("can't open {}: {}", files[0], e);
+        std::process::exit(1);
+    }
 }
 
 fn dump(path: &str, out: &str) {
@@ -212,10 +214,14 @@ fn headless(args: &[String]) {
         match k {
             "n" | "right" => index = next(index, files.len()),
             "p" | "left" => index = prev(index, files.len()),
-            _ => panic!("unknow key {k}"),
+            _ => {
+                eprintln!("unknow key {k}, use n p left right");
+                std::process::exit(2);
+            }
         }
     }
     let cur = load(&files[index]);
+    exit_if_single_file_broken(&files, &cur);
     println!("{}", files[index]);
     let desc = describe(&files[index], &cur);
     println!("{} · {}/{}", desc, index + 1, files.len());
@@ -292,22 +298,12 @@ struct Loaded {
 }
 
 fn load(path: &str) -> Loaded {
-    let t = std::time::Instant::now();
     match decode(path) {
-        Ok((img, format)) => {
-            eprintln!(
-                "loaded {} ({}x{}) in {:?}",
-                path,
-                img.width,
-                img.height,
-                t.elapsed()
-            );
-            Loaded {
-                img,
-                format,
-                error: None,
-            }
-        }
+        Ok((img, format)) => Loaded {
+            img,
+            format,
+            error: None,
+        },
         Err(e) => Loaded {
             img: Bitmap::new(0, 0),
             format: "",
