@@ -9,7 +9,6 @@ mod inflate;
 mod jpeg;
 mod png;
 mod ppm;
-mod zoom;
 
 use bitmap::Bitmap;
 use winit::application::ApplicationHandler;
@@ -28,7 +27,6 @@ struct App {
     files: Vec<String>,
     index: usize,
     show_bar: bool,
-    zoom: u32,
 }
 
 impl ApplicationHandler for App {
@@ -60,15 +58,6 @@ impl ApplicationHandler for App {
                             self.show_bar = !self.show_bar;
                             self.window.as_ref().unwrap().request_redraw();
                         }
-                        Key::Character("+") | Key::Character("=") | Key::Character("-") => {
-                            let z = if event.logical_key == Key::Character("-".into()) {
-                                self.zoom / 2
-                            } else {
-                                self.zoom * 2
-                            };
-                            self.zoom == z.clamp(1, zoom::MAX);
-                            self.window.as_ref().unwrap().request_redraw();
-                        }
                         _ => {}
                     }
                 }
@@ -92,12 +81,10 @@ impl ApplicationHandler for App {
                 };
                 let area_h = size.height.saturating_sub(bar_h);
                 let (iw, ih) = (self.cur.img.width, self.cur.img.height);
-                let scale = (size.width as f32 / iw as f32).min(area_h as f32 / ih as f32)
-                    * self.zoom as f32;
+                let scale = (size.width as f32 / iw as f32).min(area_h as f32 / ih as f32);
                 let dw = (iw as f32 * scale) as u32;
                 let dh = (ih as f32 * scale) as u32;
-                let (ox, sx, vw) = zoom::visible(dw, size.width);
-                let (oy, sy, vh) = zoom::visible(dh, area_h);
+                let (ox, oy) = ((size.width - dw) / 2, (area_h - dh) / 2);
                 if self.scaled.as_ref().map(|s| (s.width, s.height)) != Some((dw, dh)) {
                     self.scaled = Some(if scale < 1.0 {
                         downscale(&self.cur.img, dw, dh)
@@ -106,10 +93,10 @@ impl ApplicationHandler for App {
                     });
                 }
                 let raw = &self.scaled.as_ref().unwrap().rgba;
-                for y in 0..vh {
-                    let row = &raw[(((sy + y) * dw + sx) * 4) as usize..];
+                for y in 0..dh {
+                    let row = &raw[(y * dw * 4) as usize..];
                     let out = ((oy + y) * size.width + ox) as usize;
-                    for x in 0..vw as usize {
+                    for x in 0..dw as usize {
                         let px = &row[x * 4..x * 4 + 4];
                         let (mut r, mut g, mut b) = (px[0] as u32, px[1] as u32, px[2] as u32);
                         let a = px[3] as u32;
@@ -168,7 +155,6 @@ impl App {
     fn show(&mut self) {
         self.cur = load(&self.files[self.index]);
         self.scaled = None;
-        self.zoom = 1;
         let window = self.window.as_ref().unwrap();
         window.set_title(&format!("{} - riv", self.files[self.index]));
         window.request_redraw();
@@ -196,7 +182,6 @@ fn main() {
         files,
         index: 0,
         show_bar: true,
-        zoom: 1,
     };
     event_loop.run_app(&mut app).unwrap();
 }
