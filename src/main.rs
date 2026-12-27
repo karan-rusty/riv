@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 mod bitmap;
 mod bmp;
+mod files;
 mod font;
 mod font_data;
 mod inflate;
@@ -121,7 +122,7 @@ fn main() {
         dump(&args[2], &args[3]);
         return;
     }
-    let files = list_files(&args[1..]);
+    let files = files::list_files(&args[1..]);
     let cur = load(&files[0]);
     exit_if_single_file_broken(&files, &cur);
     let event_loop = EventLoop::new().unwrap();
@@ -163,7 +164,7 @@ fn headless(args: &[String]) {
         .iter()
         .position(|a| a == "--keys")
         .unwrap_or(args.len());
-    let files = list_files(&args[..split]);
+    let files = files::list_files(&args[..split]);
     let mut index = 0;
     let keys = args.get(split + 1).cloned().unwrap_or_default();
     for k in keys.split_whitespace() {
@@ -217,34 +218,6 @@ fn next(i: usize, len: usize) -> usize {
 
 fn prev(i: usize, len: usize) -> usize {
     (i + len - 1) % len
-}
-
-fn list_files(args: &[String]) -> Vec<String> {
-    let mut files = Vec::new();
-    for arg in args {
-        if !std::path::Path::new(arg).is_dir() {
-            files.push(arg.to_string());
-            continue;
-        }
-        let mut in_dir = Vec::new();
-        for entry in std::fs::read_dir(arg).unwrap() {
-            let path = entry.unwrap().path().to_string_lossy().to_string();
-            let lower = path.to_lowercase();
-            if [".png", ".jpg", ".jpeg", ".bmp", ".ppm"]
-                .iter()
-                .any(|e| lower.ends_with(e))
-            {
-                in_dir.push(path);
-            }
-        }
-        in_dir.sort();
-        files.extend(in_dir);
-    }
-    if files.is_empty() {
-        eprintln!("usage: riv <images or folders...>\nno images found");
-        std::process::exit(1);
-    }
-    files
 }
 
 struct Loaded {
