@@ -15,7 +15,9 @@ fn be32(b: &[u8]) -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
 }
 
-pub fn chunks(data: &[u8]) -> Result<Vec<(&[u8], &[u8])>, String> {
+pub type Chunk<'a> = (&'a [u8], &'a [u8]);
+
+pub fn chunks(data: &[u8]) -> Result<Vec<Chunk<'_>>, String> {
     if !data.starts_with(&SIGNATURE) {
         return Err("not a png".into());
     }
@@ -71,7 +73,7 @@ fn crc32(bytes: &[u8]) -> u32 {
     })
 }
 
-pub fn header(chunks: &[(&[u8], &[u8])]) -> Result<Header, String> {
+pub fn header(chunks: &[Chunk]) -> Result<Header, String> {
     let ihdr = match chunks.first() {
         Some((b"IHDR", body)) if body.len() >= 13 => body,
         _ => return Err("png doesn't start with an IHDR chunk".into()),

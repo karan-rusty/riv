@@ -43,7 +43,13 @@ pub fn image(buf: &mut [u32], w: u32, img: &Bitmap, ox: u32, oy: u32) {
     }
     for (y, row) in img.rgba.chunks_exact(iw * 4).enumerate() {
         let out = &mut buf[(oy as usize + y) * w as usize + ox as usize..][..iw];
-        for (x, (px, o)) in row.chunks_exact(4).zip(out.iter_mut()).enumerate() {
+        for (x, (px, o)) in row
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(out.iter_mut())
+            .enumerate()
+        {
             let (mut r, mut g, mut b, a) = (px[0] as u32, px[1] as u32, px[2] as u32, px[3] as u32);
             if a != 255 {
                 let bg = if (x / 8 + y / 8) % 2 == 0 { 0x99 } else { 0x66 };

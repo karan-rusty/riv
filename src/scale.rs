@@ -28,7 +28,7 @@ pub fn downscale(img: &Bitmap, dw: u32, dh: u32) -> Bitmap {
             let (x0, x1) = span(x, iw, dw);
             let mut sum = [0u32; 4];
             for row in rows.chunks_exact(iw * 4) {
-                for p in row[x0 * 4..x1 * 4].chunks_exact(4) {
+                for p in row[x0 * 4..x1 * 4].as_chunks::<4>().0 {
                     (0..4).for_each(|c| sum[c] += p[c] as u32);
                 }
             }

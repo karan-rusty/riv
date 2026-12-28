@@ -56,7 +56,7 @@ impl<'a> Bits<'a> {
 pub fn zlib_decompress(data: &[u8]) -> Result<Vec<u8>, String> {
     if data.len() < 2
         || data[0] & 0x0f != 8
-        || (data[0] as u32 * 256 + data[1] as u32) % 31 != 0
+        || !(data[0] as u32 * 256 + data[1] as u32).is_multiple_of(31)
         || data[1] & 0x20 != 0
     {
         return Err("bad zlib header".into());

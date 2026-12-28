@@ -156,6 +156,6 @@ mod tests {
     fn draws_inside_the_buffer_only() {
         let mut buf = vec![0u32; 20 * 10];
         draw(&mut buf, 20, 10, 12, -4, "AB");
-        assert!(buf.iter().any(|&p| p == 0x00ffffff));
+        assert!(buf.contains(&0x00ffffff));
     }
 }

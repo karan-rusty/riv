@@ -17,7 +17,9 @@ fn be16(b: &[u8]) -> usize {
     (b[0] as usize) << 8 | b[1] as usize
 }
 
-pub fn segments(data: &[u8]) -> Result<(Vec<(u8, &[u8])>, usize), String> {
+pub type segment<'a> = (u8, &'a [u8]);
+
+pub fn segments(data: &[u8]) -> Result<(Vec<segment<'_>>, usize), String> {
     if !data.starts_with(&[0xff, 0xd8]) {
         return Err("not a jpeg".into());
     }
@@ -378,13 +380,13 @@ pub fn decode(data: &[u8]) -> Result<Bitmap, String> {
         };
         let luma = row(0);
         if n == 1 {
-            for (x, px) in out.chunks_exact_mut(4).enumerate() {
+            for (x, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 px[..3].fill(luma[x]);
             }
             continue;
         }
         let (cb_row, cr_row) = (row(1), row(2));
-        for (x, px) in out.chunks_exact_mut(4).enumerate() {
+        for (x, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let l = (luma[x] as i32) << 16;
             let (cb, cr) = (
                 cb_row[cols[1][x]] as i32 - 128,
