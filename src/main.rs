@@ -5,7 +5,6 @@ mod bitmap;
 mod bmp;
 mod files;
 mod font;
-mod font_data;
 mod inflate;
 mod info;
 mod jpeg;
