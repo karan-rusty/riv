@@ -7,6 +7,7 @@ mod files;
 mod font;
 mod font_data;
 mod inflate;
+mod info;
 mod jpeg;
 mod load;
 mod png;
@@ -74,9 +75,9 @@ impl ApplicationHandler for App {
                 let mut buffer = surface.buffer_mut().unwrap();
                 buffer.fill(render::BACKGROUND);
                 let bar = self.show_bar.then(|| render::Bar {
-                    desc: describe(&self.files[self.index], &self.cur),
+                    desc: info::describe(&self.files[self.index], &self.cur),
                     pos: format!("{}/{}", self.index + 1, self.files.len()),
-                    caption: caption(&self.files[self.index]),
+                    caption: info::caption(&self.files[self.index]),
                 });
                 let area_h = size
                     .height
@@ -182,34 +183,9 @@ fn headless(args: &[String]) {
     let cur = load(&files[index]);
     exit_if_single_file_broken(&files, &cur);
     println!("{}", files[index]);
-    let desc = describe(&files[index], &cur);
+    let desc = info::describe(&files[index], &cur);
     println!("{} · {}/{}", desc, index + 1, files.len());
-    if let Some(c) = caption(&files[index]) {
+    if let Some(c) = info::caption(&files[index]) {
         println!("{}", c);
     }
-}
-
-fn caption(path: &str) -> Option<String> {
-    let text = std::fs::read_to_string(format!("{}.txt", path)).ok()?;
-    Some(text.trim().to_string())
-}
-
-fn describe(path: &str, cur: &Loaded) -> String {
-    let name = std::path::Path::new(path)
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy();
-    if let Some(e) = &cur.error {
-        return format!("{} · can't open: {}", name, e,);
-    }
-    let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let size = if bytes < 1024 {
-        format!("{} B", bytes)
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
-    };
-    let (w, h) = (cur.img.width, cur.img.height);
-    format!("{} · {} · {}×{} · {}", name, cur.format, w, h, size,)
 }
