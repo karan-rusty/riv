@@ -8,12 +8,14 @@ mod font;
 mod font_data;
 mod inflate;
 mod jpeg;
+mod load;
 mod png;
 mod ppm;
 mod render;
 mod scale;
 
 use bitmap::Bitmap;
+use load::{Loaded, load};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -48,11 +50,11 @@ impl ApplicationHandler for App {
                     match event.logical_key.as_ref() {
                         Key::Named(NamedKey::Escape) | Key::Character("q") => event_loop.exit(),
                         Key::Named(NamedKey::ArrowRight) | Key::Character("n") => {
-                            self.index = next(self.index, self.files.len());
+                            self.index = files::next(self.index, self.files.len());
                             self.show()
                         }
                         Key::Named(NamedKey::ArrowLeft) | Key::Character("p") => {
-                            self.index = prev(self.index, self.files.len());
+                            self.index = files::prev(self.index, self.files.len());
                             self.show();
                         }
                         Key::Character("i") => {
@@ -169,8 +171,8 @@ fn headless(args: &[String]) {
     let keys = args.get(split + 1).cloned().unwrap_or_default();
     for k in keys.split_whitespace() {
         match k {
-            "n" | "right" => index = next(index, files.len()),
-            "p" | "left" => index = prev(index, files.len()),
+            "n" | "right" => index = files::next(index, files.len()),
+            "p" | "left" => index = files::prev(index, files.len()),
             _ => {
                 eprintln!("unknow key {k}, use n p left right");
                 std::process::exit(2);
@@ -210,58 +212,4 @@ fn describe(path: &str, cur: &Loaded) -> String {
     };
     let (w, h) = (cur.img.width, cur.img.height);
     format!("{} · {} · {}×{} · {}", name, cur.format, w, h, size,)
-}
-
-fn next(i: usize, len: usize) -> usize {
-    (i + 1) % len
-}
-
-fn prev(i: usize, len: usize) -> usize {
-    (i + len - 1) % len
-}
-
-struct Loaded {
-    img: Bitmap,
-    format: &'static str,
-    error: Option<String>,
-}
-
-fn load(path: &str) -> Loaded {
-    match decode(path) {
-        Ok((img, format)) => Loaded {
-            img,
-            format,
-            error: None,
-        },
-        Err(e) => Loaded {
-            img: Bitmap::new(0, 0),
-            format: "",
-            error: Some(e),
-        },
-    }
-}
-
-fn decode(path: &str) -> Result<(Bitmap, &'static str), String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    let (bitmap, format) = match data.get(..2) {
-        Some(b"BM") => (bmp::decode(&data)?, "BMP"),
-        Some(b"P3") | Some(b"P6") => (ppm::decode(&data)?, "PPM"),
-        Some(b"\x89P") => (png::decode(&data)?, "PNG"),
-        Some([0xff, 0xd8]) => (jpeg::decode(&data)?, "JPEG"),
-        _ => return Err("not an image format i know".into()),
-    };
-    Ok((bitmap, format))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wraps_both_ways() {
-        assert_eq!(next(0, 3), 1);
-        assert_eq!(next(2, 3), 0);
-        assert_eq!(prev(0, 3), 2);
-        assert_eq!(prev(1, 3), 0);
-    }
 }
