@@ -1,4 +1,3 @@
-// next/prev and their test
 pub fn list_files(args: &[String]) -> Vec<String> {
     let mut files = Vec::new();
     for arg in args {

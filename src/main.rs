@@ -16,10 +16,8 @@ mod scale;
 
 use bitmap::Bitmap;
 use load::{Loaded, load};
-use winit::application::ApplicationHandler;
-use winit::event::{ElementState, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::window::{Window, WindowId};
+use winit::event_loop::EventLoop;
+use winit::window::Window;
 
 struct App {
     window: Option<Rc<Window>>,
@@ -29,28 +27,6 @@ struct App {
     files: Vec<String>,
     index: usize,
     show_bar: bool,
-}
-
-impl ApplicationHandler for App {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let title = format!("{} - imgview", self.files[self.index]);
-        let attrs = Window::default_attributes().with_title(title);
-        let window = Rc::new(event_loop.create_window(attrs).unwrap());
-        let context = softbuffer::Context::new(window.clone()).unwrap();
-        self.surface = Some(softbuffer::Surface::new(&context, window.clone()).unwrap());
-        self.window = Some(window);
-    }
-
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.key(event.logical_key.as_ref(), event_loop)
-            }
-            WindowEvent::RedrawRequested => self.redraw(),
-            _ => {}
-        }
-    }
 }
 
 fn main() {
