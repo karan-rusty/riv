@@ -1,6 +1,7 @@
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
+mod app;
 mod bitmap;
 mod bmp;
 mod files;
@@ -19,7 +20,6 @@ use load::{Loaded, load};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
 struct App {
@@ -45,25 +45,8 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed {
-                    match event.logical_key.as_ref() {
-                        Key::Named(NamedKey::Escape) | Key::Character("q") => event_loop.exit(),
-                        Key::Named(NamedKey::ArrowRight) | Key::Character("n") => {
-                            self.index = files::next(self.index, self.files.len());
-                            self.show()
-                        }
-                        Key::Named(NamedKey::ArrowLeft) | Key::Character("p") => {
-                            self.index = files::prev(self.index, self.files.len());
-                            self.show();
-                        }
-                        Key::Character("i") => {
-                            self.show_bar = !self.show_bar;
-                            self.window.as_ref().unwrap().request_redraw();
-                        }
-                        _ => {}
-                    }
-                }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.key(event.logical_key.as_ref(), event_loop)
             }
             WindowEvent::RedrawRequested => self.redraw(),
             _ => {}
@@ -72,13 +55,6 @@ impl ApplicationHandler for App {
 }
 
 impl App {
-    fn show(&mut self) {
-        self.cur = load(&self.files[self.index]);
-        self.scaled = None;
-        let window = self.window.as_ref().unwrap();
-        window.set_title(&format!("{} - riv", self.files[self.index]));
-        window.request_redraw();
-    }
     fn redraw(&mut self) {
         let size = self.window.as_ref().unwrap().inner_size();
         let surface = self.surface.as_mut().unwrap();
