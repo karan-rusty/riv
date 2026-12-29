@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 mod app;
 mod bitmap;
 mod bmp;
@@ -14,20 +12,9 @@ mod ppm;
 mod render;
 mod scale;
 
-use bitmap::Bitmap;
+use app::App;
 use load::{Loaded, load};
 use winit::event_loop::EventLoop;
-use winit::window::Window;
-
-struct App {
-    window: Option<Rc<Window>>,
-    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
-    cur: Loaded,
-    scaled: Option<Bitmap>,
-    files: Vec<String>,
-    index: usize,
-    show_bar: bool,
-}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -43,15 +30,7 @@ fn main() {
     let cur = load(&files[0]);
     exit_if_single_file_broken(&files, &cur);
     let event_loop = EventLoop::new().unwrap();
-    let mut app = App {
-        window: None,
-        surface: None,
-        cur,
-        scaled: None,
-        files,
-        index: 0,
-        show_bar: true,
-    };
+    let mut app = App::new(files, cur);
     event_loop.run_app(&mut app).unwrap();
 }
 

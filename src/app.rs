@@ -7,9 +7,19 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
-use crate::App;
-use crate::load::load;
+use crate::bitmap::Bitmap;
+use crate::load::{Loaded, load};
 use crate::{files, info, render, scale};
+
+pub struct App {
+    window: Option<Rc<Window>>,
+    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
+    cur: Loaded,
+    scaled: Option<Bitmap>,
+    files: Vec<String>,
+    index: usize,
+    show_bar: bool,
+}
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -34,7 +44,18 @@ impl ApplicationHandler for App {
 }
 
 impl App {
-    pub fn key(&mut self, key: Key<&str>, event_loop: &ActiveEventLoop) {
+    pub fn new(files: Vec<String>, cur: Loaded) -> App {
+        App {
+            window: None,
+            surface: None,
+            cur,
+            scaled: None,
+            files,
+            index: 0,
+            show_bar: true,
+        }
+    }
+    fn key(&mut self, key: Key<&str>, event_loop: &ActiveEventLoop) {
         match key {
             Key::Named(NamedKey::Escape) | Key::Character("q") => event_loop.exit(),
             Key::Named(NamedKey::ArrowRight) | Key::Character("n") => {
@@ -61,7 +82,7 @@ impl App {
         window.request_redraw();
     }
 
-    pub fn redraw(&mut self) {
+    fn redraw(&mut self) {
         let size = self.window.as_ref().unwrap().inner_size();
         let surface = self.surface.as_mut().unwrap();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
