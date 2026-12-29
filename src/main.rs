@@ -1,4 +1,3 @@
-use std::num::NonZeroU32;
 use std::rc::Rc;
 
 mod app;
@@ -51,44 +50,6 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => self.redraw(),
             _ => {}
         }
-    }
-}
-
-impl App {
-    fn redraw(&mut self) {
-        let size = self.window.as_ref().unwrap().inner_size();
-        let surface = self.surface.as_mut().unwrap();
-        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
-            return;
-        };
-        surface.resize(w, h).unwrap();
-        let mut buffer = surface.buffer_mut().unwrap();
-        buffer.fill(render::BACKGROUND);
-        let bar = self.show_bar.then(|| render::Bar {
-            desc: info::describe(&self.files[self.index], &self.cur),
-            pos: format!("{}/{}", self.index + 1, self.files.len()),
-            caption: info::caption(&self.files[self.index]),
-        });
-        let area_h = size
-            .height
-            .saturating_sub(bar.as_ref().map_or(0, |b| b.height()));
-        let img = &self.cur.img;
-        let (dw, dh) = scale::fit(img.width, img.height, size.width, area_h);
-        let (ox, oy) = ((size.width - dw) / 2, (area_h - dh) / 2);
-        if self.scaled.as_ref().map(|s| (s.width, s.height)) != Some((dw, dh)) {
-            self.scaled = Some(scale::resize(img, dw, dh));
-        }
-        render::image(
-            &mut buffer,
-            size.width,
-            self.scaled.as_ref().unwrap(),
-            ox,
-            oy,
-        );
-        if let Some(bar) = &bar {
-            render::bar(&mut buffer, size.width, size.height, bar);
-        }
-        buffer.present().unwrap();
     }
 }
 
