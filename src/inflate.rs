@@ -1,4 +1,5 @@
 mod huffman;
+use huffman::Huffman;
 
 struct Bits<'a> {
     data: &'a [u8],
@@ -98,36 +99,6 @@ fn stored(bits: &mut Bits, out: &mut Vec<u8>) -> Result<(), String> {
     out.extend_from_slice(body);
     bits.pos = p + 4 + len as usize;
     Ok(())
-}
-
-struct Huffman {
-    counts: [u16; 16],
-    symbols: Vec<u16>,
-    fast: Vec<u16>,
-}
-
-const FAST_BITS: u32 = 9;
-
-impl Huffman {
-    fn decode(&self, bits: &mut Bits) -> Result<u16, String> {
-        let entry = self.fast[bits.peek(FAST_BITS) as usize];
-        if entry != 0 {
-            bits.consume((entry & 15) as u32)?;
-            return Ok(entry >> 4);
-        }
-        let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
-        for len in 1..16 {
-            code |= bits.get(1)? as i32;
-            let count = self.counts[len] as i32;
-            if code - first < count {
-                return Ok(self.symbols[(index + code - first) as usize]);
-            }
-            index += count;
-            first = (first + count) << 1;
-            code <<= 1;
-        }
-        Err("bad huffman code".into())
-    }
 }
 
 fn fixed(bits: &mut Bits, out: &mut Vec<u8>) -> Result<(), String> {
