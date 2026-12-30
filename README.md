@@ -8,8 +8,7 @@ The decoder (inflate, baseline jpeg, bmp, ppm), scaling and font are also writte
 linux x86_64 (glibc 2.17 or newer, wayland or x11):
 
 ```
-mkdir -p ~/.local/bin && curl -fL
-https://github.com/karan-rusty/riv/releases/latest/download/riv-x86_64-linux.tar.gz | tar -xz -C ~/.local/bin      
+mkdir -p ~/.local/bin && curl -fL https://github.com/karan-rusty/riv/releases/latest/download/riv-x86_64-linux.tar.gz | tar -xz -C ~/.local/bin
 ```
 
 ## usage

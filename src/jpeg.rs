@@ -143,7 +143,12 @@ pub fn decode(data: &[u8]) -> Result<Bitmap, String> {
     let mut planes: Vec<(Vec<u8>, usize)> = f
         .components
         .iter()
-        .map(|c| (vec![0; mcus_x * c.h * 8], mcus_x * c.h * 8))
+        .map(|c| {
+            (
+                vec![0; mcus_x * c.h * 8 * mcus_y * c.v * 8],
+                mcus_x * c.h * 8,
+            )
+        })
         .collect();
     let mut bits = Bits::new(&data[scan_start..]);
     let mut preds = vec![0i32; n];
@@ -168,7 +173,7 @@ pub fn decode(data: &[u8]) -> Result<Bitmap, String> {
                         let (x0, y0) = ((mx * c.h + bx) * 8, (my * c.v + by) * 8);
                         for y in 0..8 {
                             plane[(y0 + y) * *pw + x0..][..8]
-                                .copy_from_slice(&px[y * 8..y + 8 + 8]);
+                                .copy_from_slice(&px[y * 8..y * 8 + 8]);
                         }
                     }
                 }
