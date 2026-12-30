@@ -27,4 +27,7 @@ cargo test and cargo buiild
 - the zone plate still shows some moire when strunk to 0.8px.
 - the caption file is read again on every redraw
 
+## Ai usages
 
+some last commits for bug fixes and binary
+and very few lines inside readme
